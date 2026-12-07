@@ -2,6 +2,10 @@
 
 A frameless terminal for Windows. Tabs live in the title bar, and a NAV tab watches all of them at once: what each one is printing, whether it's busy, and which one finished while you were somewhere else.
 
+![NAV overview with three tabs: a finished git log in PowerShell, a finished site build in WSL and a live dev server in cmd](docs/screenshots/nav.png)
+
+![A PowerShell tab with the settings drawer open](docs/screenshots/settings.png)
+
 ## Features
 
 - Native shells over ConPTY: PowerShell 7, Windows PowerShell, cmd, every WSL distro, Git Bash and Claude Code, detected at start
