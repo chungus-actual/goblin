@@ -1,0 +1,475 @@
+(() => {
+  'use strict';
+  const wv = window.chrome.webview;
+  const post = (type, d = {}) => wv.postMessage({ type, ...d });
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const cp = n => String.fromCodePoint(n);
+  const ICON = { cc: cp(0xF06C4), pwsh: cp(0xEBC7), ps: cp(0xF0A0A), cmd: cp(0xEBC4), wsl: cp(0xEBC6), ubuntu: cp(0xEBC9), bash: cp(0xEBCA) };
+  const iconOf = s => s.Kind === 'wsl' && /ubuntu/i.test(s.Label) ? ICON.ubuntu : ICON[s.Kind] || cp(0xEA85);
+  // bundled symbols are Nerd Fonts v3; installed Hack NF / any NF v2 covers the legacy codepoints (U+F500-FD46)
+  let FONT = "'JBM', 'Sym', 'Hack NF', 'Hack Nerd Font', 'Symbols Nerd Font', Consolas, monospace";
+  const THEME = {
+    background: '#090e10', foreground: '#e2e9e4', cursor: '#63f7a6', cursorAccent: '#090e10',
+    selectionBackground: 'rgba(99,247,166,.28)', selectionInactiveBackground: 'rgba(141,163,153,.22)',
+    black: '#0e1517', red: '#ff6b6b', green: '#63f7a6', yellow: '#f2c879', blue: '#7aa8ff', magenta: '#c59cff', cyan: '#5fe0d0', white: '#c9d4ce',
+    brightBlack: '#56685f', brightRed: '#ff9090', brightGreen: '#9dffc8', brightYellow: '#ffe0a3', brightBlue: '#a6c6ff', brightMagenta: '#dcc2ff', brightCyan: '#9cf0e6', brightWhite: '#f4f8f5',
+  };
+
+  const tabs = new Map();
+  let order = [], active = 'nav', seq = 0;
+  let webgl = true, shells = [], home = '', fontSize = 14, recent = [], ccSet = new Set();
+  let places = { recent: [], cc: [], roots: [] }, dirCache = { path: null, ok: false, items: [] };
+  let progressState = -1, quitArmed = 0;
+  const now = () => performance.now();
+  const visible = t => active === t.id && document.hasFocus();
+  const leaf = p => { const s = p.replace(/[\\/]+$/, ''); if (s.toLowerCase() === home.toLowerCase()) return '~'; const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i >= 0 && i < s.length - 1 ? s.slice(i + 1) : s; };
+  const parentOf = p => { const s = p.replace(/[\\/]+$/, ''); const i = s.lastIndexOf('\\'); return i > 0 ? s.slice(0, i) : ''; };
+  const mb = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + '<small>GB</small>' : Math.round(b / (1 << 20)) + '<small>MB</small>';
+  const mbText = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : Math.round(b / (1 << 20)) + ' MB';
+  const pct = v => v < .1 ? (v * 100).toFixed(1) + '%' : Math.round(v * 100) + '%';
+  const dur = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+  const ago = ms => { const s = ms / 1000; return s < 60 ? Math.floor(s) + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'; };
+  let toastTimer;
+  const toast = msg => { const b = $('#toast'); b.textContent = msg; b.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => b.hidden = true, 5000); };
+
+  // ------------------------------------------------------------------ host messages
+  wv.addEventListener('message', ev => {
+    const d = ev.data;
+    if (typeof d === 'string') {
+      if (d.charCodeAt(0) !== 1) return;
+      const j = d.indexOf('\u0001', 1), t = tabs.get(d.slice(1, j));
+      if (!t) return;
+      const data = d.slice(j + 1);
+      t.term.write(data); t.tickBytes += data.length; t.lastOut = now();
+      return;
+    }
+    const t = tabs.get(d.id);
+    switch (d.type) {
+      case 'init':
+        shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = d.fontSize || 14; recent = d.recent || [];
+        L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
+        setMax(d.max); boot(); break;
+      case 'places': places = d; ccSet = new Set(d.cc.map(x => x.p.toLowerCase())); if (!$('#launch').hidden) renderPlaces(); break;
+      case 'dirs': dirCache = d; if (!$('#launch').hidden) renderPlaces(); break;
+      case 'started': if (t) { t.status = 'running'; t.pid = d.pid; t.branch = d.branch; t.cmd = d.cmd; t.started = Date.now(); t.code = null; paint(t); } break;
+      case 'exit': if (t) { t.status = 'exited'; t.code = d.code; t.live = false; if (!visible(t)) t.attn = true; paint(t); } break;
+      case 'error': toast(d.msg); if (t && t.status === 'starting') removeTab(t.id); break;
+      case 'stats': stats(d); break;
+      case 'win': setMax(d.max); break;
+      case 'launch': if (d.shell && d.dir) spawn(d.shell, d.dir, ''); else openLaunch({ shell: d.shell, dir: d.dir }); break;
+      case 'quit-request': quit(); break;
+    }
+  });
+
+  // ------------------------------------------------------------------ tabs
+  function spawn(shellId, cwd, extra) {
+    const shell = shells.find(s => s.Id === shellId);
+    if (!shell) return toast('no shell ' + shellId);
+    const id = 't' + (++seq);
+    const t = { id, shell, cwd, extra: extra || '', status: 'starting', label: leaf(cwd), title: '', code: null, pid: 0, branch: '',
+      tickBytes: 0, secBytes: 0, hist: 0, perSec: new Array(60).fill(0), lastOut: 0, lastIn: 0, live: false, liveSince: 0, attn: false, armUntil: 0, stats: null };
+    t.el = document.createElement('div'); t.el.className = 'term'; $('#terms').append(t.el);
+    tabs.set(id, t); order.push(id);
+    makeTabEl(t);
+    select(id);
+    makeTerm(t);
+    post('spawn', { id, shell: shellId, cwd, extra: t.extra, cols: t.term.cols, rows: t.term.rows });
+    return t;
+  }
+
+  function makeTerm(t) {
+    const term = new Terminal({
+      fontFamily: FONT, fontSize, lineHeight: 1.12, cursorBlink: true, cursorStyle: 'bar', cursorWidth: 2, scrollback: 10000,
+      allowProposedApi: true, theme: THEME, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, customGlyphs: true,
+      fontWeight: 400, fontWeightBold: 700, smoothScrollDuration: 0, rescaleOverlappingGlyphs: true,
+    });
+    t.term = term; t.fit = new FitAddon.FitAddon();
+    term.loadAddon(t.fit);
+    term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11';
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => { if (e.ctrlKey) post('open', { url: uri }); }));
+    term.open(t.el);
+    if (webgl) try { const gl = new WebglAddon.WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl); } catch { }
+    t.fit.fit();
+    term.onData(data => { if (t.status !== 'running') return; t.lastIn = now(); post('input', { id: t.id, data }); });
+    term.onBinary(data => { if (t.status === 'running') post('input', { id: t.id, data }); });
+    term.onResize(({ cols, rows }) => { if (t.status === 'running') post('resize', { id: t.id, cols, rows }); });
+    term.onTitleChange(s => { t.title = s; t.tabEl.title = t.cwd + (s ? '\n' + s : ''); });
+    term.onBell(() => { if (!visible(t)) { t.attn = true; post('attention'); paint(t); } });
+    term.attachCustomKeyEventHandler(e => {
+      if (e.type !== 'keydown') return true;
+      if (globalKey(e)) { e.preventDefault(); e.stopPropagation(); return false; }
+      const c = e.ctrlKey && !e.altKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (c && k === 'c' && (e.shiftKey || term.hasSelection())) { copy(t); e.preventDefault(); return false; }
+      if (c && k === 'v') { paste(t); e.preventDefault(); return false; }
+      if (t.status === 'exited') { if (k === 'Enter') restart(t); e.preventDefault(); return false; }
+      return true;
+    });
+    t.el.addEventListener('contextmenu', e => { e.preventDefault(); term.hasSelection() ? copy(t) : paste(t); });
+  }
+
+  function copy(t) { const s = t.term.getSelection(); if (s) navigator.clipboard.writeText(s).catch(() => { }); t.term.clearSelection(); }
+  async function paste(t) { try { const s = await navigator.clipboard.readText(); if (s && t.status === 'running') t.term.paste(s); } catch { } }
+
+  function makeTabEl(t) {
+    const b = document.createElement('button');
+    b.className = 'tab'; b.dataset.id = t.id; b.title = t.cwd;
+    b.innerHTML = `<i class="g">${iconOf(t.shell)}</i><span class="nm">${esc(t.label)}</span><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
+    b.onclick = e => { if (e.target.closest('.x')) closeTab(t.id); else select(t.id); };
+    b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } };
+    b.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+    t.tabEl = b; $('#tab-list').append(b);
+  }
+
+  function paint(t) {
+    const b = t.tabEl; if (!b) return;
+    b.classList.toggle('on', active === t.id);
+    b.classList.toggle('live', t.live);
+    b.classList.toggle('attn', t.attn && !t.live);
+    b.classList.toggle('dead', t.status === 'exited');
+    b.classList.toggle('arm', t.armUntil > now());
+    if (active === t.id) { foot(); exitbar(); }
+    if (active === 'nav') nav();
+    summary();
+  }
+
+  function summary() {
+    let live = 0; for (const t of tabs.values()) if (t.live) live++;
+    $('#nav-tab .count').textContent = live || '';
+    let attn = 0; for (const t of tabs.values()) if (t.attn && !t.live) attn++;
+    const st = live ? 1 : attn ? 2 : 0;
+    if (st !== progressState) { progressState = st; post('progress', { state: st }); }
+  }
+
+  function select(id) {
+    if (id !== 'nav' && !tabs.has(id)) id = 'nav';
+    active = id;
+    document.body.classList.toggle('at-nav', id === 'nav');
+    $('#nav-tab').classList.toggle('on', id === 'nav');
+    for (const t of tabs.values()) { t.el.classList.toggle('on', t.id === id); }
+    const t = tabs.get(id);
+    if (t) { t.attn = false; fitAll(); requestAnimationFrame(() => { if (active === id && $('#launch').hidden) t.term?.focus(); }); }
+    else { buildCards(); nav(); }
+    for (const x of tabs.values()) paint(x);
+    summary(); foot(); exitbar();
+  }
+
+  function cycle(dir) {
+    const ids = ['nav', ...order], i = ids.indexOf(active);
+    select(ids[(i + dir + ids.length) % ids.length]);
+  }
+
+  function closeTab(id, force) {
+    const t = tabs.get(id); if (!t) return;
+    if (t.live && !force && t.armUntil < now()) {
+      t.armUntil = now() + 2200; paint(t); setTimeout(() => paint(t), 2300); return;
+    }
+    post('close', { id }); removeTab(id);
+  }
+
+  function removeTab(id) {
+    const t = tabs.get(id); if (!t) return;
+    const i = order.indexOf(id);
+    t.term?.dispose(); t.el.remove(); t.tabEl?.remove(); t.card?.remove();
+    tabs.delete(id); order = order.filter(x => x !== id);
+    if (active === id) select(order[Math.min(i, order.length - 1)] || 'nav'); else { buildCards(); summary(); }
+  }
+
+  function restart(t) {
+    if (!t) return;
+    t.term.reset(); t.status = 'starting'; t.code = null; t.live = false; t.attn = false; t.perSec.fill(0);
+    paint(t); post('restart', { id: t.id, cols: t.term.cols, rows: t.term.rows });
+  }
+
+  const dup = t => t && spawn(t.shell.Id, t.cwd, t.extra.replace(/--(continue|resume)\b/g, '').trim());
+
+  let fitFrame;
+  function fitAll() {
+    cancelAnimationFrame(fitFrame);
+    fitFrame = requestAnimationFrame(() => {
+      if (active === 'nav') return;
+      for (const t of tabs.values()) try { t.fit.fit(); } catch { }
+    });
+  }
+  new ResizeObserver(() => { fitAll(); if (active === 'nav') layoutCards(); }).observe($('#view'));
+
+  function zoom(d) {
+    fontSize = d === 0 ? 14 : Math.max(8, Math.min(32, fontSize + d));
+    for (const t of tabs.values()) t.term.options.fontSize = fontSize;
+    fitAll(); post('font', { size: fontSize });
+  }
+
+  // ------------------------------------------------------------------ activity
+  // Passive: a tab is LIVE while output keeps streaming without the user typing.
+  setInterval(() => {
+    const n = now();
+    for (const t of tabs.values()) {
+      const out = t.tickBytes > 0 && n - t.lastIn > 700;
+      t.secBytes += t.tickBytes; t.tickBytes = 0;
+      t.hist = ((t.hist << 1) | (out ? 1 : 0)) & 0xf;
+      const bits = (t.hist & 1) + (t.hist >> 1 & 1) + (t.hist >> 2 & 1) + (t.hist >> 3 & 1);
+      if (!t.live && bits >= 3 && t.status === 'running') { t.live = true; t.liveSince = n; t.attn = false; paint(t); }
+      else if (t.live && (n - t.lastOut > 1500 || t.status !== 'running')) {
+        t.live = false;
+        if (n - t.liveSince > 3000 && !visible(t)) { t.attn = true; post('attention'); }
+        paint(t);
+      }
+    }
+  }, 250);
+  setInterval(() => { for (const t of tabs.values()) { t.perSec.push(t.secBytes); t.perSec.shift(); t.secBytes = 0; } }, 1000);
+  window.addEventListener('focus', () => { const t = tabs.get(active); if (t?.attn) { t.attn = false; paint(t); } });
+
+  // ------------------------------------------------------------------ footer + exit bar
+  function foot() {
+    const t = tabs.get(active); if (!t) return;
+    $('#f-path').textContent = t.cwd;
+    $('#f-branch').textContent = t.branch || '';
+    const s = t.stats;
+    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : ''].filter(Boolean).join('   ');
+  }
+  function exitbar() {
+    const t = tabs.get(active), bar = $('#exitbar');
+    bar.hidden = !t || t.status !== 'exited';
+    if (!bar.hidden) { $('#exit-code').textContent = 'EXIT ' + t.code; bar.classList.toggle('bad', t.code !== 0); }
+  }
+  $('#exitbar').onclick = e => {
+    const a = e.target.closest('[data-act]')?.dataset.act, t = tabs.get(active);
+    if (a === 'restart') restart(t); if (a === 'close') closeTab(active, true);
+  };
+
+  // ------------------------------------------------------------------ NAV
+  function buildCards() {
+    const box = $('#cards');
+    for (const t of tabs.values()) if (!t.card) t.card = makeCard(t);
+    box.replaceChildren(...order.map(id => tabs.get(id).card));
+    layoutCards();
+  }
+  function layoutCards() {
+    const box = $('#cards'), n = order.length; if (!n) return;
+    const w = box.clientWidth || 1200, h = box.clientHeight || 700;
+    let best = 1, bestScore = -1;
+    for (let cols = 1; cols <= Math.min(n, 5); cols++) {
+      const rows = Math.ceil(n / cols), cw = w / cols, ch = h / rows;
+      if (cw < 340 && cols > 1) break;
+      const score = Math.min(cw / 1.6, ch) * (n / (cols * rows)); // favour wide-ish cards, few empty cells
+      if (score > bestScore) { bestScore = score; best = cols; }
+    }
+    box.style.gridTemplateColumns = `repeat(${best}, minmax(0, 1fr))`;
+    box.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, minmax(0, 1fr))`;
+  }
+  function makeCard(t) {
+    const c = document.createElement('div');
+    c.className = 'card plate';
+    c.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
+      <div class="top"><div class="head"><i class="g">${iconOf(t.shell)}</i><h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div></div>
+      <pre></pre>
+      <div class="stats"><div><label>CPU</label><b class="cpu">0%</b></div><div><label>MEM</label><b class="mem">0</b></div><div><label>PROC</label><b class="procs">0</b></div><div><label>UP</label><b class="up">0:00</b></div>
+        <svg viewBox="0 0 59 20" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
+      <div class="keys">
+        <button class="key" data-act="open"><i class="g">${cp(0xEA85)}</i>OPEN</button>
+        <button class="key" data-act="restart"><i class="g">${cp(0xEAD2)}</i>RESTART</button>
+        <button class="key" data-act="dup"><i class="g">${cp(0xEBCC)}</i>DUP</button>
+        <button class="key" data-act="folder"><i class="g">${cp(0xEAF7)}</i>FOLDER</button>
+        <button class="key danger" data-act="close"><i class="g">${cp(0xEA76)}</i>CLOSE</button>
+      </div>`;
+    c.onclick = e => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (!a || a === 'open') return select(t.id);
+      if (a === 'restart') { restart(t); select(t.id); }
+      if (a === 'dup') dup(t);
+      if (a === 'folder') post('explorer', { path: t.cwd });
+      if (a === 'close') closeTab(t.id, true);
+    };
+    return c;
+  }
+  function tail(t, n) {
+    const b = t.term.buffer.active; let end = b.length - 1;
+    while (end > 0 && !(b.getLine(end)?.translateToString(true).trim())) end--;
+    const out = [];
+    for (let i = Math.max(0, end - n + 1); i <= end; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
+    return out.join('\n');
+  }
+  function nav() {
+    if (active !== 'nav') return;
+    const n = now();
+    order.forEach((id, i) => {
+      const t = tabs.get(id), c = t.card; if (!c) return;
+      c.classList.toggle('live', t.live); c.classList.toggle('attn', t.attn && !t.live);
+      c.querySelector('.legend').textContent = `${String(i + 1).padStart(2, '0')} · ${t.shell.Short}`;
+      const r = c.querySelector('.legend-r');
+      const [txt, cls] = t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] :
+        t.live ? ['LIVE ' + dur(n - t.liveSince), 'live'] : t.attn ? ['READY', 'live'] : [t.lastOut ? 'QUIET ' + ago(n - t.lastOut) : 'QUIET', ''];
+      r.textContent = txt; r.className = 'legend-r ' + cls;
+      c.querySelector('.br').textContent = t.branch || '';
+      const pre = c.querySelector('pre');
+      const lines = Math.max(2, Math.floor((pre.clientHeight - 16) / 15.5));
+      pre.textContent = tail(t, lines);
+      if (t.title) pre.title = t.title;
+      const s = t.stats;
+      if (s) {
+        c.querySelector('.cpu').textContent = pct(s.cpu);
+        c.querySelector('.mem').innerHTML = mb(s.mem);
+        c.querySelector('.procs').textContent = s.procs;
+        c.querySelector('.up').textContent = t.status === 'running' ? dur(s.up) : '';
+      }
+      const max = Math.max(2048, ...t.perSec), pts = t.perSec.map((v, x) => `${x},${(20 - v / max * 18).toFixed(1)}`);
+      c.querySelector('.line').setAttribute('d', 'M' + pts.join('L'));
+      c.querySelector('.area').setAttribute('d', 'M0,20L' + pts.join('L') + 'L59,20Z');
+    });
+  }
+  setInterval(nav, 500);
+
+  function stats(d) {
+    for (const [id, s] of Object.entries(d.tabs || {})) { const t = tabs.get(id); if (t) { t.stats = s; if (s.branch !== undefined) t.branch = s.branch || ''; } }
+    $('#r-tabs').textContent = tabs.size;
+    $('#r-live').textContent = [...tabs.values()].filter(t => t.live).length;
+    $('#r-cpu').textContent = pct(d.cpu); $('#m-cpu').style.width = (d.cpu * 100).toFixed(1) + '%';
+    $('#r-ram').innerHTML = (d.memUsed / (1 << 30)).toFixed(1) + `<small>/ ${Math.round(d.memTotal / (1 << 30))} GB</small>`;
+    $('#m-ram').style.width = (d.memUsed / d.memTotal * 100).toFixed(1) + '%';
+    $('#r-app').innerHTML = mb(d.app);
+    const dt = new Date(); $('#r-clock').textContent = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    foot();
+  }
+
+  $('#readouts').onclick = e => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a === 'new') openLaunch();
+    if (a === 'sweep') for (const t of [...tabs.values()]) if (t.status === 'exited') closeTab(t.id, true);
+  };
+
+  // ------------------------------------------------------------------ launcher
+  const L = { shell: null, flag: '', list: [], sel: 0, pristine: true };
+  function openLaunch(preset = {}) {
+    if (preset.shell && shells.some(s => s.Id === preset.shell)) L.shell = preset.shell;
+    $('#launch').hidden = false;
+    const dir = $('#dir');
+    dir.value = preset.dir || recent[0] || home;
+    $('#args').value = ''; L.flag = ''; L.pristine = true;
+    post('places');
+    renderShells(); onDir();
+    dir.focus(); dir.select();
+  }
+  function closeLaunch() {
+    $('#launch').hidden = true;
+    tabs.get(active)?.term.focus();
+  }
+  function renderShells() {
+    const box = $('#shells');
+    box.innerHTML = shells.map((s, i) => `<button class="key${s.Id === L.shell ? ' on' : ''}" data-shell="${esc(s.Id)}"><span class="n">${i + 1}</span><i class="g">${iconOf(s)}</i>${esc(s.Label)}</button>`).join('');
+    $('#ccopts').hidden = L.shell !== 'cc';
+    for (const b of document.querySelectorAll('#ccopts .tog')) b.classList.toggle('on', b.dataset.flag === L.flag);
+  }
+  $('#shells').onclick = e => { const b = e.target.closest('[data-shell]'); if (b) { L.shell = b.dataset.shell; renderShells(); $('#dir').focus(); } };
+  $('#ccopts').onclick = e => { const b = e.target.closest('[data-flag]'); if (b) { L.flag = L.flag === b.dataset.flag ? '' : b.dataset.flag; renderShells(); $('#dir').focus(); } };
+  $('#launch').onmousedown = e => { if (e.target.id === 'launch' && tabs.size) closeLaunch(); };
+  $('#go').onclick = () => launch();
+
+  const pathish = q => /^[a-zA-Z]:|^\\\\|^~|[\\/]/.test(q);
+  function expand(q) { q = q.replace(/\//g, '\\'); if (q.startsWith('~')) q = home + q.slice(1); return q; }
+  function onDir() { L.sel = 0; renderPlaces(); }
+  function score(path, q) {
+    const p = path.toLowerCase(), lf = leaf(path).toLowerCase();
+    if (lf.startsWith(q)) return 300 - lf.length;
+    if (lf.includes(q)) return 200 - lf.length;
+    if (p.includes(q)) return 100 - p.length / 10;
+    let i = 0; for (const ch of p) { if (ch === q[i]) i++; if (i === q.length) return 10 - p.length / 50; }
+    return -1;
+  }
+  function renderPlaces() {
+    const raw = $('#dir').value.trim();
+    let list = [];
+    if (raw && pathish(raw) && !L.pristine) {
+      const q = expand(raw), cut = q.lastIndexOf('\\') + 1, parent = q.slice(0, cut), frag = q.slice(cut).toLowerCase();
+      if (dirCache.path !== parent) { dirCache = { path: parent, ok: false, items: [] }; post('dirs', { path: parent }); }
+      if (!frag && dirCache.ok) list.push(parent.replace(/\\$/, '') || parent);
+      list.push(...dirCache.items.filter(n => n.toLowerCase().startsWith(frag)).map(n => parent + n));
+      list.push(...dirCache.items.filter(n => frag && !n.toLowerCase().startsWith(frag) && n.toLowerCase().includes(frag)).map(n => parent + n));
+    } else {
+      const seen = new Set(), all = [];
+      const add = p => { const k = p.toLowerCase(); if (!seen.has(k)) { seen.add(k); all.push(p); } };
+      if (L.pristine && raw) add(expand(raw));
+      [...places.recent, ...recent].forEach(add); places.cc.forEach(x => add(x.p)); places.roots.forEach(add);
+      if (!raw || L.pristine) list = all.slice(0, 200);
+      else { const q = raw.toLowerCase(); list = all.map(p => [p, score(p, q)]).filter(x => x[1] >= 0).sort((a, b) => b[1] - a[1]).slice(0, 100).map(x => x[0]); }
+    }
+    const ccT = new Map(places.cc.map(x => [x.p.toLowerCase(), x.t]));
+    L.list = list; L.sel = Math.min(L.sel, Math.max(0, list.length - 1));
+    $('#places').innerHTML = list.map((p, i) => {
+      const t = ccT.get(p.toLowerCase());
+      return `<li data-i="${i}" class="${i === L.sel ? 'sel' : ''}"><b>${esc(leaf(p))}</b><span>${esc(parentOf(p))}</span><em>${ccSet.has(p.toLowerCase()) ? 'CC' : ''}</em><time>${t ? ago(Date.now() - t) : ''}</time></li>`;
+    }).join('');
+    $('#places .sel')?.scrollIntoView({ block: 'nearest' });
+  }
+  $('#places').onmousemove = e => { const li = e.target.closest('li'); if (li && +li.dataset.i !== L.sel) { L.sel = +li.dataset.i; for (const x of $('#places').children) x.classList.toggle('sel', x === li); } };
+  $('#places').onclick = e => { const li = e.target.closest('li'); if (li) { L.sel = +li.dataset.i; launch(); } };
+  $('#dir').oninput = () => { L.pristine = false; onDir(); };
+  function launch() {
+    const raw = $('#dir').value.trim();
+    const path = L.list[L.sel] || (raw ? expand(raw) : home);
+    const extra = [L.shell === 'cc' ? L.flag : '', $('#args').value.trim()].filter(Boolean).join(' ');
+    $('#launch').hidden = true;
+    spawn(L.shell, path, extra);
+  }
+  $('#launch').onkeydown = e => {
+    const k = e.key;
+    if (k === 'Escape') { e.preventDefault(); if (tabs.size) closeLaunch(); else $('#dir').select(); return; }
+    if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const s = shells[+e.code.slice(5) - 1]; if (s) { L.shell = s.Id; renderShells(); } e.preventDefault(); return; }
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      e.preventDefault(); if (!L.list.length) return;
+      L.sel = (L.sel + (k === 'ArrowDown' ? 1 : -1) + L.list.length) % L.list.length; renderPlaces(); return;
+    }
+    if (k === 'Tab' && e.target.id === 'dir' && L.list[L.sel]) { e.preventDefault(); L.pristine = false; $('#dir').value = L.list[L.sel].replace(/\\?$/, '\\'); onDir(); return; }
+    if (k === 'Enter') { e.preventDefault(); launch(); return; }
+    if (globalKey(e)) e.preventDefault();
+  };
+
+  // ------------------------------------------------------------------ keys + chrome
+  function globalKey(e) {
+    const c = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (!c) return false;
+    if (e.shiftKey && k === 't') { openLaunch(); return true; }
+    if (e.shiftKey && k === 'd') { dup(tabs.get(active)); return true; }
+    if (e.shiftKey && k === 'w') { if (tabs.has(active)) closeTab(active); return true; }
+    if (k === 'Tab') { cycle(e.shiftKey ? -1 : 1); return true; }
+    if (e.code === 'Backquote') { select('nav'); return true; }
+    if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const id = order[+e.code.slice(5) - 1]; if (id) select(id); return true; }
+    if (!e.shiftKey && (k === '=' || k === '+')) { zoom(1); return true; }
+    if (!e.shiftKey && k === '-') { zoom(-1); return true; }
+    if (!e.shiftKey && k === '0') { zoom(0); return true; }
+    return false;
+  }
+  document.addEventListener('keydown', e => {
+    if (e.target.closest?.('.xterm') || !$('#launch').hidden) return;
+    if (globalKey(e)) { e.preventDefault(); return; }
+    if (active === 'nav' && !e.ctrlKey && !e.altKey) {
+      if (/^[1-9]$/.test(e.key) && order[+e.key - 1]) select(order[+e.key - 1]);
+      else if (e.key === 'n' || e.key === 'N') openLaunch();
+    }
+  });
+
+  $('#nav-tab').onclick = () => select('nav');
+  $('#add').onclick = () => openLaunch();
+  const dragZone = e => e.target.id === 'drag' || e.target.id === 'tabs' || e.target.id === 'tab-list';
+  $('#bar').addEventListener('mousedown', e => { if (e.button === 0 && dragZone(e) && e.detail === 1) post('drag'); });
+  $('#bar').addEventListener('dblclick', e => { if (dragZone(e)) post('max'); });
+  $('#win').onclick = e => {
+    const w = e.target.closest('[data-w]')?.dataset.w;
+    if (w === 'quit') quit(); else if (w) post(w);
+  };
+  function setMax(on) { $('[data-w="max"] .g').textContent = cp(on ? 0xEABB : 0xEAB9); }
+  function quit() {
+    const live = [...tabs.values()].filter(t => t.live).length, key = $('[data-w="quit"]');
+    if (!live || quitArmed > now()) return post('quit');
+    quitArmed = now() + 3000; key.classList.add('armed'); key.querySelector('.armed-label').textContent = 'KILL ' + live;
+    setTimeout(() => { key.classList.remove('armed'); key.querySelector('.armed-label').textContent = ''; }, 3000);
+  }
+
+  // ------------------------------------------------------------------ boot
+  async function boot() {
+    try { await Promise.all(['400 14px JBM', '700 14px JBM', '14px Sym', '600 12px Barlow', '700 12px Barlow'].map(f => document.fonts.load(f))); } catch { }
+    select('nav');
+    openLaunch();
+  }
+  document.body.classList.add('at-nav');
+  post('ready');
+})();

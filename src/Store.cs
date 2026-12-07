@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace Goblin
+{
+    sealed class RootDir { public string Path { get; set; } public int Depth { get; set; } = 1; }
+
+    sealed class State
+    {
+        public int[] Bounds { get; set; }
+        public bool Max { get; set; }
+        public int FontSize { get; set; } = 14;
+        public string LastShell { get; set; } = "cc";
+        public List<string> Recent { get; set; } = new List<string>();
+        public List<RootDir> Roots { get; set; } = new List<RootDir>();
+        public string Claude { get; set; }
+        public string Font { get; set; }
+        public bool WebGL { get; set; } = true;
+
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Goblin");
+        static string FilePath => Path.Combine(Dir, "state.json");
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+
+        public static State Load()
+        {
+            try { if (File.Exists(FilePath)) return Json.Deserialize<State>(File.ReadAllText(FilePath)) ?? new State(); }
+            catch { }
+            return new State();
+        }
+
+        public void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, Pretty(Json.Serialize(this)));
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
+            }
+            catch { }
+        }
+
+        public void Touch(string dir)
+        {
+            Recent.RemoveAll(d => string.Equals(d, dir, StringComparison.OrdinalIgnoreCase));
+            Recent.Insert(0, dir);
+            if (Recent.Count > 30) Recent.RemoveRange(30, Recent.Count - 30);
+        }
+
+        // hand-editable file: one key per line is enough
+        static string Pretty(string json)
+        {
+            var sb = new StringBuilder(); int depth = 0; bool str = false;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (c == '"' && (i == 0 || json[i - 1] != '\\')) str = !str;
+                if (str) { sb.Append(c); continue; }
+                if (c == '{' || c == '[') { sb.Append(c).Append('\n').Append(' ', ++depth * 2); }
+                else if (c == '}' || c == ']') { sb.Append('\n').Append(' ', --depth * 2).Append(c); }
+                else if (c == ',') { sb.Append(",\n").Append(' ', depth * 2); }
+                else if (c == ':') sb.Append(": ");
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+    }
+
+    static class Places
+    {
+        // Folders Claude Code has worked in, newest first, read from its own transcripts.
+        public static List<object> ClaudeProjects()
+        {
+            var list = new List<object>();
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+            if (!Directory.Exists(root)) return list;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dir in new DirectoryInfo(root).EnumerateDirectories())
+            {
+                try
+                {
+                    var newest = dir.EnumerateFiles("*.jsonl").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+                    if (newest == null) continue;
+                    string cwd = ReadCwd(newest.FullName);
+                    if (cwd == null || !Directory.Exists(cwd) || !seen.Add(cwd)) continue;
+                    list.Add(new Dictionary<string, object> { ["p"] = cwd, ["t"] = Ms(newest.LastWriteTimeUtc), ["cc"] = true });
+                }
+                catch { }
+            }
+            return list.OrderByDescending(o => (long)((Dictionary<string, object>)o)["t"]).Take(60).ToList();
+        }
+
+        static string ReadCwd(string file)
+        {
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var r = new StreamReader(fs))
+            {
+                string line; int n = 0;
+                while ((line = r.ReadLine()) != null && n++ < 80)
+                {
+                    int i = line.IndexOf("\"cwd\":\"", StringComparison.Ordinal);
+                    if (i < 0) continue;
+                    int start = i + 7, end = start;
+                    var sb = new StringBuilder();
+                    while (end < line.Length && line[end] != '"') { if (line[end] == '\\' && end + 1 < line.Length) end++; sb.Append(line[end]); end++; }
+                    return sb.ToString();
+                }
+            }
+            return null;
+        }
+
+        public static List<string> RootFolders(IEnumerable<RootDir> roots)
+        {
+            var list = new List<string>();
+            foreach (var r in roots ?? Enumerable.Empty<RootDir>())
+                if (!string.IsNullOrEmpty(r.Path) && Directory.Exists(r.Path)) Walk(r.Path, Math.Max(1, Math.Min(3, r.Depth)), list);
+            return list;
+        }
+
+        static void Walk(string dir, int depth, List<string> into)
+        {
+            if (depth <= 0 || into.Count > 600) return;
+            foreach (var d in Children(dir)) { into.Add(Path.Combine(dir, d)); Walk(Path.Combine(dir, d), depth - 1, into); }
+        }
+
+        public static List<string> Children(string dir)
+        {
+            var names = new List<string>();
+            try
+            {
+                foreach (var d in new DirectoryInfo(dir).EnumerateDirectories())
+                {
+                    if ((d.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
+                    if (d.Name.StartsWith(".") || d.Name == "node_modules" || d.Name == "bin" || d.Name == "obj") continue;
+                    names.Add(d.Name);
+                    if (names.Count >= 300) break;
+                }
+            }
+            catch { }
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            return names;
+        }
+
+        public static string GitBranch(string dir)
+        {
+            try
+            {
+                for (var d = new DirectoryInfo(dir); d != null; d = d.Parent)
+                {
+                    string git = Path.Combine(d.FullName, ".git");
+                    if (File.Exists(git)) // worktree: "gitdir: <path>"
+                    {
+                        string t = File.ReadAllText(git).Trim();
+                        if (t.StartsWith("gitdir:")) git = t.Substring(7).Trim(); else return null;
+                    }
+                    else if (!Directory.Exists(git)) continue;
+                    string head = File.ReadAllText(Path.Combine(git, "HEAD")).Trim();
+                    return head.StartsWith("ref: refs/heads/") ? head.Substring(16) : head.Substring(0, Math.Min(7, head.Length));
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static long Ms(DateTime utc) => (long)(utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+    }
+}

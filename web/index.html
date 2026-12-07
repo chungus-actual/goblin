@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'">
+<title>Goblin</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="deck.css">
+</head>
+<body>
+<header id="bar">
+  <nav id="tabs">
+    <button id="nav-tab" class="tab nav" data-id="nav"><i class="g">&#xEACD;</i><span class="nm">NAV</span><b class="count"></b></button>
+    <div id="tab-list"></div>
+    <button id="add" class="add" aria-label="New tab"><i class="g">&#xEA60;</i></button>
+  </nav>
+  <div id="drag"></div>
+  <div id="win">
+    <button data-w="min" aria-label="Minimize"><i class="g">&#xEABA;</i></button>
+    <button data-w="max" aria-label="Maximize"><i class="g">&#xEAB9;</i></button>
+    <button data-w="quit" aria-label="Close"><i class="g">&#xEAB8;</i><span class="armed-label"></span></button>
+  </div>
+</header>
+
+<main id="view">
+  <section id="nav">
+    <div id="readouts">
+      <div class="ro"><label>TABS</label><b id="r-tabs">0</b></div>
+      <div class="ro"><label>LIVE</label><b id="r-live" class="phos">0</b></div>
+      <div class="ro"><label>CPU</label><b id="r-cpu">0%</b><i class="meter"><s id="m-cpu"></s></i></div>
+      <div class="ro"><label>RAM</label><b id="r-ram">0</b><i class="meter"><s id="m-ram"></s></i></div>
+      <div class="ro"><label>GOBLIN</label><b id="r-app">0</b></div>
+      <div class="ro"><label>TIME</label><b id="r-clock">00:00</b></div>
+      <div class="acts">
+        <button class="key" data-act="new"><i class="g">&#xEA60;</i>NEW</button>
+        <button class="key" data-act="sweep"><i class="g">&#xEA81;</i>CLEAR EXITED</button>
+      </div>
+    </div>
+    <div id="cards"></div>
+  </section>
+  <section id="terms"></section>
+  <div id="exitbar" hidden><b id="exit-code"></b><button class="key" data-act="restart"><i class="g">&#xEAD2;</i>RESTART</button><button class="key" data-act="close"><i class="g">&#xEA76;</i>CLOSE</button></div>
+  <footer id="foot"><span id="f-path"></span><span id="f-branch"></span><span class="sp"></span><span id="f-stats"></span></footer>
+</main>
+
+<div id="launch" hidden>
+  <div class="plate" id="launch-plate">
+    <span class="legend">LAUNCH</span>
+    <div id="shells"></div>
+    <div id="dirrow">
+      <input id="dir" spellcheck="false" autocomplete="off">
+      <input id="args" spellcheck="false" autocomplete="off" placeholder="args">
+    </div>
+    <div id="ccopts"><button class="key tog" data-flag="--continue">CONTINUE</button><button class="key tog" data-flag="--resume">RESUME</button></div>
+    <ol id="places"></ol>
+    <div id="launch-keys"><button class="key go" id="go"><i class="g">&#xEA85;</i>LAUNCH</button></div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="vendor/addon-webgl.js"></script>
+<script src="vendor/addon-unicode11.js"></script>
+<script src="vendor/addon-web-links.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
