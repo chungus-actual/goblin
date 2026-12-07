@@ -20,7 +20,17 @@
   let order = [], active = 'nav', seq = 0;
   let webgl = true, shells = [], home = '', fontSize = 14, recent = [], ccSet = new Set();
   let places = { recent: [], cc: [], roots: [] }, dirCache = { path: null, ok: false, items: [] };
-  let progressState = -1, quitArmed = 0, booted = false, pendingLaunch = null;
+  let progressState = -1, quitArmed = 0, booted = false, pendingLaunch = null, history = [], lastTab = null;
+  // the page tells the host how much output xterm has actually written (flow control)
+  function ack(t, n) {
+    t.ackN = (t.ackN || 0) + n;
+    if (!t.ackTimer) t.ackTimer = setTimeout(() => { t.ackTimer = 0; if (tabs.has(t.id)) post('ack', { id: t.id, n: t.ackN }); t.ackN = 0; }, 16);
+  }
+  function markReady(t) { if (!t.attn) { t.attn = true; t.readyAt = now(); } }
+  // a tab worth a second press before closing: streaming, or a Claude session still running
+  const precious = t => t.live || (t.shell.Kind === 'cc' && t.status === 'running');
+  const cleanTitle = s => (s || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  const where = t => t.here || t.cwd;
   const now = () => performance.now();
   const visible = t => active === t.id && document.hasFocus();
   const leaf = p => { const s = p.replace(/[\\/]+$/, ''); if (s.toLowerCase() === home.toLowerCase()) return '~'; const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i >= 0 && i < s.length - 1 ? s.slice(i + 1) : s; };
@@ -40,20 +50,22 @@
       if (d.charCodeAt(0) !== 1) return;
       const j = d.indexOf('\u0001', 1), t = tabs.get(d.slice(1, j));
       if (!t) return;
-      const data = d.slice(j + 1);
-      t.term.write(data); t.tickBytes += data.length; t.lastOut = now();
+      const data = d.slice(j + 1), len = data.length;
+      t.term.write(data, () => ack(t, len)); t.tickBytes += len; t.lastOut = now();
       return;
     }
     const t = tabs.get(d.id);
     switch (d.type) {
       case 'init':
-        shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = d.fontSize || 14; recent = d.recent || [];
+        shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = d.fontSize || 14; recent = d.recent || []; history = d.history || [];
         L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
         setMax(d.max); boot(); break;
       case 'places': places = d; ccSet = new Set(d.cc.map(x => x.p.toLowerCase())); if (!$('#launch').hidden) { if (L.pristine && !L.preset && timed()[0]) { $('#dir').value = timed()[0].p; $('#dir').select(); } renderPlaces(); } break;
       case 'dirs': dirCache = d; if (!$('#launch').hidden) renderPlaces(); break;
       case 'started': if (t) { t.status = 'running'; t.pid = d.pid; t.branch = d.branch; t.cmd = d.cmd; t.started = Date.now(); t.code = null; paint(t); } break;
-      case 'exit': if (t) { t.status = 'exited'; t.code = d.code; t.live = false; if (!visible(t)) t.attn = true; paint(t); } break;
+      case 'exit': if (t) { t.status = 'exited'; t.code = d.code; t.live = false; if (!visible(t)) markReady(t); paint(t); } break;
+      case 'history': history = d.history || []; if (!$('#launch').hidden) renderHistory(); break;
+      case 'usage': usage(d); break;
       case 'error': toast(d.msg); if (t && t.status === 'starting') removeTab(t.id); break;
       case 'stats': stats(d); break;
       case 'win': setMax(d.max); break;
@@ -71,7 +83,7 @@
       tickBytes: 0, secBytes: 0, hist: 0, perSec: new Array(60).fill(0), lastOut: 0, lastIn: 0, live: false, liveSince: 0, attn: false, armUntil: 0, stats: null };
     t.el = document.createElement('div'); t.el.className = 'term'; $('#terms').append(t.el);
     tabs.set(id, t); order.push(id);
-    makeTabEl(t);
+    makeTabEl(t); relabel();
     select(id);
     makeTerm(t);
     post('spawn', { id, shell: shellId, cwd, extra: t.extra, cols: t.term.cols, rows: t.term.rows });
@@ -89,13 +101,26 @@
     term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11';
     term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => { if (e.ctrlKey) post('open', { url: uri }); }));
     term.open(t.el);
-    if (webgl) try { const gl = new WebglAddon.WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl); } catch { }
+    if (active === t.id) attachGL(t);
     t.fit.fit();
+    // passive cwd tracking: OSC 7 (file://host/path) and OSC 9;9 ("path", oh-my-posh / Windows Terminal)
+    term.parser.registerOscHandler(7, d => {
+      const m = /^file:\/\/[^/]*(\/.*)$/.exec(d); if (!m) return false;
+      let p = decodeURIComponent(m[1]);
+      if (/^\/[a-zA-Z]:/.test(p)) p = p.slice(1).replace(/\//g, '\\');
+      else if (/^\/mnt\/[a-z]\//.test(p)) p = p[5].toUpperCase() + ':\\' + p.slice(7).replace(/\//g, '\\');
+      else return true;
+      setHere(t, p); return true;
+    });
+    term.parser.registerOscHandler(9, d => {
+      if (!d.startsWith('9;')) return false;
+      setHere(t, d.slice(2).replace(/^"|"$/g, '')); return true;
+    });
     term.onData(data => { if (t.status !== 'running') return; t.lastIn = now(); post('input', { id: t.id, data }); });
     term.onBinary(data => { if (t.status === 'running') post('input', { id: t.id, data }); });
     term.onResize(({ cols, rows }) => { if (t.status === 'running') post('resize', { id: t.id, cols, rows }); });
-    term.onTitleChange(s => { t.title = s; t.tabEl.title = t.cwd + (s ? '\n' + s : ''); });
-    term.onBell(() => { if (!visible(t)) { t.attn = true; post('attention'); paint(t); } });
+    term.onTitleChange(s => { t.title = cleanTitle(s); relabel(); });
+    term.onBell(() => { if (!visible(t)) { markReady(t); post('attention'); paint(t); } });
     term.attachCustomKeyEventHandler(e => {
       if (e.type !== 'keydown') return true;
       if (globalKey(e)) { e.preventDefault(); e.stopPropagation(); return false; }
@@ -106,6 +131,38 @@
       return true;
     });
     t.el.addEventListener('contextmenu', e => { e.preventDefault(); term.hasSelection() ? copy(t) : paste(t); });
+  }
+
+  function setHere(t, p) {
+    p = p.trim(); if (!p || p === t.here) return;
+    t.here = p; post('cwd', { id: t.id, cwd: p }); relabel();
+    if (active === t.id) foot();
+  }
+
+  // WebGL only on the visible tab: hidden tabs are display:none (xterm pauses them) and
+  // hold no GL context, so there is no per-tab GPU cost and no Chromium context cap.
+  function attachGL(t) {
+    if (!webgl || t.gl || !t.term) return;
+    try {
+      const gl = new WebglAddon.WebglAddon();
+      gl.onContextLoss(() => { gl.dispose(); if (t.gl === gl) t.gl = null; });
+      t.term.loadAddon(gl); t.gl = gl;
+    } catch { t.gl = null; }
+  }
+  function detachGL(t) { if (t?.gl) { try { t.gl.dispose(); } catch { } t.gl = null; } }
+
+  // Claude tabs take their title (what the session is about); others follow the folder they
+  // are in; duplicates get a number so two tabs never read the same.
+  function relabel() {
+    const names = new Map();
+    for (const id of order) {
+      const t = tabs.get(id);
+      let n = t.shell.Kind === 'cc' && t.title && t.title !== 'Claude Code' ? t.title : leaf(where(t));
+      const k = n.toLowerCase(), c = (names.get(k) || 0) + 1; names.set(k, c);
+      if (c > 1) n += ' ' + c;
+      if (n !== t.label) { t.label = n; t.tabEl.querySelector('.nm').textContent = n; }
+      t.tabEl.title = where(t) + (t.title ? '\n' + t.title : '');
+    }
   }
 
   function copy(t) { const s = t.term.getSelection(); if (s) navigator.clipboard.writeText(s).catch(() => { }); t.term.clearSelection(); }
@@ -143,12 +200,19 @@
 
   function select(id) {
     if (id !== 'nav' && !tabs.has(id)) id = 'nav';
+    const prev = tabs.get(active);
+    if (prev && prev.id !== id) { detachGL(prev); lastTab = prev.id; }
     active = id;
     document.body.classList.toggle('at-nav', id === 'nav');
     $('#nav-tab').classList.toggle('on', id === 'nav');
     for (const t of tabs.values()) { t.el.classList.toggle('on', t.id === id); }
     const t = tabs.get(id);
-    if (t) { t.attn = false; fitAll(); requestAnimationFrame(() => { if (active === id && $('#launch').hidden) t.term?.focus(); }); }
+    if (t) {
+      t.attn = false;
+      if (t.term) { try { t.fit.fit(); } catch { } attachGL(t); }
+      t.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      requestAnimationFrame(() => { if (active === id && $('#launch').hidden) t.term?.focus(); });
+    }
     else { buildCards(); nav(); }
     for (const x of tabs.values()) paint(x);
     summary(); foot(); exitbar();
@@ -161,7 +225,7 @@
 
   function closeTab(id, force) {
     const t = tabs.get(id); if (!t) return;
-    if (t.live && !force && t.armUntil < now()) {
+    if (precious(t) && !force && t.armUntil < now()) {
       t.armUntil = now() + 2200; paint(t); setTimeout(() => paint(t), 2300); return;
     }
     post('close', { id }); removeTab(id);
@@ -172,7 +236,9 @@
     const i = order.indexOf(id);
     t.term?.dispose(); t.el.remove(); t.tabEl?.remove(); t.card?.remove();
     tabs.delete(id); order = order.filter(x => x !== id);
-    if (active === id) select(order[Math.min(i, order.length - 1)] || 'nav'); else { buildCards(); summary(); }
+    if (lastTab === id) lastTab = null;
+    relabel();
+    if (active === id) { active = 'nav'; select(order[Math.min(i, order.length - 1)] || 'nav'); } else { buildCards(); summary(); }
   }
 
   function restart(t) {
@@ -181,15 +247,13 @@
     paint(t); post('restart', { id: t.id, cols: t.term.cols, rows: t.term.rows });
   }
 
-  const dup = t => t && spawn(t.shell.Id, t.cwd, t.extra.replace(/--(continue|resume)\b/g, '').trim());
+  const dup = t => t && spawn(t.shell.Id, where(t), t.extra.replace(/--(continue|resume)\b/g, '').trim());
 
+  // only the visible tab is sized; hidden ones resize (and their TUI redraws) when shown
   let fitFrame;
   function fitAll() {
     cancelAnimationFrame(fitFrame);
-    fitFrame = requestAnimationFrame(() => {
-      if (active === 'nav') return;
-      for (const t of tabs.values()) try { t.fit.fit(); } catch { }
-    });
+    fitFrame = requestAnimationFrame(() => { const t = tabs.get(active); if (t?.term) try { t.fit.fit(); } catch { } });
   }
   new ResizeObserver(() => { fitAll(); if (active === 'nav') layoutCards(); }).observe($('#view'));
 
@@ -211,7 +275,7 @@
       if (!t.live && bits >= 3 && t.status === 'running') { t.live = true; t.liveSince = n; t.attn = false; paint(t); }
       else if (t.live && (n - t.lastOut > 1500 || t.status !== 'running')) {
         t.live = false;
-        if (n - t.liveSince > 3000 && !visible(t)) { t.attn = true; post('attention'); }
+        if (n - t.liveSince > 3000 && !visible(t)) { markReady(t); post('attention'); }
         paint(t);
       }
     }
@@ -222,7 +286,7 @@
   // ------------------------------------------------------------------ footer + exit bar
   function foot() {
     const t = tabs.get(active); if (!t) return;
-    $('#f-path').textContent = t.cwd;
+    $('#f-path').textContent = where(t);
     $('#f-branch').textContent = t.branch || '';
     const s = t.stats;
     $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : ''].filter(Boolean).join('   ');
@@ -261,7 +325,7 @@
     const c = document.createElement('div');
     c.className = 'card plate';
     c.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
-      <div class="top"><div class="head"><i class="g">${iconOf(t.shell)}</i><h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div></div>
+      <div class="top"><div class="head"><i class="g">${iconOf(t.shell)}</i><h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div><div class="title"></div></div>
       <pre></pre>
       <div class="stats"><div><label>CPU</label><b class="cpu">0%</b></div><div><label>MEM</label><b class="mem">0</b></div><div><label>PROC</label><b class="procs">0</b></div><div><label>UP</label><b class="up">0:00</b></div>
         <svg viewBox="0 0 59 20" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
@@ -277,8 +341,8 @@
       if (!a || a === 'open') return select(t.id);
       if (a === 'restart') { restart(t); select(t.id); }
       if (a === 'dup') dup(t);
-      if (a === 'folder') post('explorer', { path: t.cwd });
-      if (a === 'close') closeTab(t.id, true);
+      if (a === 'folder') post('explorer', { path: where(t) });
+      if (a === 'close') { closeTab(t.id); nav(); }
     };
     return c;
   }
@@ -289,15 +353,28 @@
     for (let i = Math.max(0, end - n + 1); i <= end; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
     return out.join('\n');
   }
+  // READY first (oldest first), then LIVE, then the rest in tab order, EXIT last
+  const rank = t => t.attn && !t.live ? 0 : t.live ? 1 : t.status === 'exited' ? 3 : 2;
+  function navOrder() {
+    return [...order].sort((a, b) => {
+      const x = tabs.get(a), y = tabs.get(b), d = rank(x) - rank(y);
+      return d || (rank(x) === 0 ? x.readyAt - y.readyAt : order.indexOf(a) - order.indexOf(b));
+    });
+  }
+  function oldestReady() { return navOrder().map(id => tabs.get(id)).find(t => t.attn && !t.live); }
   function nav() {
     if (active !== 'nav') return;
-    const n = now();
+    const n = now(), box = $('#cards'), want = navOrder();
+    if (want.some((id, i) => box.children[i] !== tabs.get(id).card)) box.replaceChildren(...want.map(id => tabs.get(id).card));
     order.forEach((id, i) => {
       const t = tabs.get(id), c = t.card; if (!c) return;
       c.classList.toggle('live', t.live); c.classList.toggle('attn', t.attn && !t.live);
       c.querySelector('.legend').textContent = `${String(i + 1).padStart(2, '0')} · ${t.shell.Short}`;
       const r = c.querySelector('.legend-r');
-      const [txt, cls] = t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] :
+      c.querySelector('.title').textContent = t.title && t.title !== 'Claude Code' ? t.title : '';
+      c.querySelector('h2').textContent = leaf(where(t));
+      c.querySelector('.path bdi').textContent = parentOf(where(t));
+      const [txt, cls] = t.armUntil > n ? ['CLOSE?', 'bad'] : t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] :
         t.live ? ['LIVE ' + dur(n - t.liveSince), 'live'] : t.attn ? ['READY', 'live'] : [t.lastOut ? 'QUIET ' + ago(n - t.lastOut) : 'QUIET', ''];
       r.textContent = txt; r.className = 'legend-r ' + cls;
       c.querySelector('.br').textContent = t.branch || '';
@@ -331,6 +408,24 @@
     foot();
   }
 
+  // Claude plan usage, as Claude Code last cached it (~/.claude.json): 5H / WK / per-model weeks
+  let usageData = null;
+  function usage(d) { usageData = d; renderUsage(); }
+  function renderUsage() {
+    const box = $('#ro-cc'), d = usageData;
+    if (!d || !d.windows?.length) { box.hidden = true; return; }
+    const names = { five_hour: '5H', seven_day: 'WK', seven_day_opus: 'OPUS', seven_day_sonnet: 'SONNET' };
+    const stale = Date.now() - d.fetched > 6 * 3600e3;
+    box.hidden = false; box.classList.toggle('stale', stale);
+    box.title = 'as of ' + (d.fetched ? ago(Date.now() - d.fetched) + ' ago' : '?');
+    box.innerHTML = '<label>CLAUDE</label>' + d.windows.map(w => {
+      const left = w.resets ? Date.parse(w.resets) - Date.now() : 0;
+      const resets = left > 0 ? (left > 86400e3 ? Math.floor(left / 86400e3) + 'd ' + Math.floor(left % 86400e3 / 3600e3) + 'h' : Math.floor(left / 3600e3) + 'h ' + Math.floor(left % 3600e3 / 60e3) + 'm') : '';
+      return `<span class="win${w.pct >= 95 ? ' hot' : ''}"><em>${names[w.key] || w.key}</em><b>${Math.round(w.pct)}<small>%</small></b><i class="meter"><s style="width:${Math.min(100, w.pct)}%"></s></i>${resets ? `<small class="rs">${resets}</small>` : ''}</span>`;
+    }).join('');
+  }
+  setInterval(renderUsage, 60000);
+
   $('#readouts').onclick = e => {
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'new') openLaunch();
@@ -346,8 +441,8 @@
     L.preset = !!preset.dir;
     dir.value = preset.dir || timed()[0]?.p || home;
     $('#args').value = ''; L.flag = ''; L.pristine = true;
-    post('places');
-    renderShells(); onDir();
+    post('places'); post('reopen');
+    renderShells(); renderHistory(); onDir();
     dir.focus(); dir.select();
   }
   function closeLaunch() {
@@ -360,6 +455,20 @@
     $('#ccopts').hidden = L.shell !== 'cc';
     for (const b of document.querySelectorAll('#ccopts .tog')) b.classList.toggle('on', b.dataset.flag === L.flag);
   }
+  // recently closed tabs: one click reopens shell + folder + args
+  function renderHistory() {
+    const box = $('#hist');
+    const items = history.map((h, i) => ({ h, i, s: shells.find(s => s.Id === h.Shell) })).filter(x => x.s).slice(0, 6);
+    box.hidden = !items.length;
+    box.innerHTML = `<i class="g mark">${cp(0xEA82)}</i>` + items.map(({ h, i, s }) =>
+      `<button class="key" data-h="${i}" title="${esc(h.Cwd + (h.Extra ? '  ' + h.Extra : ''))}"><i class="g">${iconOf(s)}</i>${esc(leaf(h.Cwd))}<small>${h.T ? ago(Date.now() - h.T) : ''}</small></button>`).join('');
+  }
+  $('#hist').onclick = e => {
+    const b = e.target.closest('[data-h]'); if (!b) return;
+    const h = history[+b.dataset.h]; if (!h) return;
+    $('#launch').hidden = true;
+    spawn(h.Shell, h.Cwd, h.Extra || '');
+  };
   $('#shells').onclick = e => { const b = e.target.closest('[data-shell]'); if (b) { L.shell = b.dataset.shell; renderShells(); $('#dir').focus(); } };
   $('#ccopts').onclick = e => { const b = e.target.closest('[data-flag]'); if (b) { L.flag = L.flag === b.dataset.flag ? '' : b.dataset.flag; renderShells(); $('#dir').focus(); } };
   $('#launch').onmousedown = e => { if (e.target.id === 'launch' && tabs.size) closeLaunch(); };
@@ -442,8 +551,10 @@
     if (e.shiftKey && k === 'd') { dup(tabs.get(active)); return true; }
     if (e.shiftKey && k === 'w') { if (tabs.has(active)) closeTab(active); return true; }
     if (k === 'Tab') { cycle(e.shiftKey ? -1 : 1); return true; }
-    if (e.code === 'Backquote') { select('nav'); return true; }
-    if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const id = order[+e.code.slice(5) - 1]; if (id) select(id); return true; }
+    // Ctrl+` : to NAV; from NAV, to the oldest READY tab (else back to the last tab)
+    if (e.code === 'Backquote') { active === 'nav' ? jump() : select('nav'); return true; }
+    if (!e.shiftKey && e.code === 'Digit9') { if (order.length) select(order[order.length - 1]); return true; }
+    if (!e.shiftKey && /^Digit[1-8]$/.test(e.code)) { const id = order[+e.code.slice(5) - 1]; if (id) select(id); return true; }
     if (!e.shiftKey && (k === '=' || k === '+')) { zoom(1); return true; }
     if (!e.shiftKey && k === '-') { zoom(-1); return true; }
     if (!e.shiftKey && k === '0') { zoom(0); return true; }
@@ -455,10 +566,16 @@
     if (active === 'nav' && !e.ctrlKey && !e.altKey) {
       if (/^[1-9]$/.test(e.key) && order[+e.key - 1]) select(order[+e.key - 1]);
       else if (e.key === 'n' || e.key === 'N') openLaunch();
+      else if (e.key === 'Enter') jump();
     }
   });
+  function jump() {
+    const t = oldestReady() || tabs.get(lastTab) || tabs.get(order[order.length - 1]);
+    if (t) select(t.id);
+  }
 
   $('#nav-tab').onclick = () => select('nav');
+  $('#tab-list').addEventListener('wheel', e => { e.currentTarget.scrollLeft += e.deltaY || e.deltaX; e.preventDefault(); }, { passive: false });
   $('#add').onclick = () => openLaunch();
   const dragZone = e => e.target.id === 'drag' || e.target.id === 'tabs' || e.target.id === 'tab-list';
   $('#bar').addEventListener('mousedown', e => { if (e.button === 0 && dragZone(e) && e.detail === 1) post('drag'); });
@@ -477,7 +594,7 @@
   }
   function setMax(on) { $('[data-w="max"] .g').textContent = cp(on ? 0xEABB : 0xEAB9); }
   function quit() {
-    const live = [...tabs.values()].filter(t => t.live).length, key = $('[data-w="quit"]');
+    const live = [...tabs.values()].filter(precious).length, key = $('[data-w="quit"]');
     if (!live || quitArmed > now()) return post('quit');
     quitArmed = now() + 3000; key.classList.add('armed'); key.querySelector('.armed-label').textContent = 'KILL ' + live;
     setTimeout(() => { key.classList.remove('armed'); key.querySelector('.armed-label').textContent = ''; }, 3000);

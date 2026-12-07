@@ -26,7 +26,10 @@ input { font: 400 14px/1 'JBM', monospace; color: var(--ink); background: none; 
 /* ---------------------------------------------------------------- title bar */
 #bar { display: grid; grid-template-columns: auto 1fr auto; align-items: end; min-width: 0; }
 #tabs { display: flex; align-items: end; min-width: 0; height: var(--bar); padding-left: 6px; }
-#tab-list { display: flex; align-items: end; min-width: 0; overflow: hidden; }
+/* tabs shrink to a readable minimum, then the strip scrolls (wheel) instead of clipping */
+#tab-list { display: flex; align-items: end; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#tab-list::-webkit-scrollbar { display: none; }
+#tab-list .tab { min-width: 84px; }
 #drag { height: 100%; }
 .tab {
   position: relative; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 12px;
@@ -70,8 +73,8 @@ body.at-nav #terms, body.at-nav #foot, body.at-nav #exitbar { display: none !imp
 body:not(.at-nav) #nav { display: none; }
 
 #terms { position: relative; min-height: 0; margin: 6px 4px 0 12px; }
-.term { position: absolute; inset: 0; visibility: hidden; isolation: isolate; }
-.term.on { visibility: visible; }
+.term { position: absolute; inset: 0; display: none; isolation: isolate; }
+.term.on { display: block; }
 .xterm { height: 100%; }
 .xterm .xterm-viewport { background: transparent !important; }
 ::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
@@ -109,6 +112,13 @@ body:not(.at-nav) #nav { display: none; }
 .ro b { font: 700 13px/1 'JBM'; letter-spacing: 0; color: var(--ink); }
 .ro b.phos { color: var(--phos); }
 .ro b small { font-size: 10px; color: var(--ink-3); font-weight: 400; margin-left: 2px; }
+.ro.cc { gap: 14px; }
+.ro.cc .win { display: inline-flex; align-items: baseline; gap: 6px; }
+.ro.cc em { font: 700 9px/1 'Barlow'; font-style: normal; letter-spacing: .18em; color: var(--ink-2); }
+.ro.cc .rs { font: 400 10px/1 'JBM'; color: var(--ink-3); }
+.ro.cc .hot b { color: var(--red); }
+.ro.cc .hot .meter s { background: var(--red); }
+.ro.cc.stale b { color: var(--ink-3); }
 .meter { display: inline-block; align-self: center; width: 44px; height: 3px; background: var(--hatch), var(--plate-2); }
 .meter s { display: block; height: 100%; width: 0; background: var(--ink-2); transition: width .6s; }
 .acts { margin-left: auto; display: flex; gap: 6px; }
@@ -149,6 +159,10 @@ body:not(.at-nav) #nav { display: none; }
 #launch-plate { width: min(780px, 92vw); padding: 26px 20px 18px; display: grid; gap: 14px; }
 #launch-plate::after { background: var(--bg); }
 #shells { display: flex; flex-wrap: wrap; gap: 6px; }
+#hist { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#hist .mark { color: var(--ink-3); font-size: 13px; margin-right: 4px; }
+#hist .key { height: 26px; padding: 0 9px; letter-spacing: .1em; }
+#hist .key small { font: 400 10px/1 'JBM'; letter-spacing: 0; color: var(--ink-3); margin-left: 2px; }
 #shells .key { height: 34px; gap: 9px; }
 #shells .key .g { font-size: 15px; }
 #shells .key .n { font: 400 10px/1 'JBM'; color: var(--ink-3); letter-spacing: 0; }

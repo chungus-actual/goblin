@@ -8,6 +8,7 @@ using System.Web.Script.Serialization;
 namespace Goblin
 {
     sealed class RootDir { public string Path { get; set; } public int Depth { get; set; } = 1; }
+    sealed class HistItem { public string Shell { get; set; } public string Cwd { get; set; } public string Extra { get; set; } public long T { get; set; } }
 
     sealed class State
     {
@@ -17,6 +18,7 @@ namespace Goblin
         public string LastShell { get; set; } = "cc";
         public List<string> Recent { get; set; } = new List<string>();
         public Dictionary<string, long> Used { get; set; } = new Dictionary<string, long>();
+        public List<HistItem> History { get; set; } = new List<HistItem>();
         public List<RootDir> Roots { get; set; } = new List<RootDir>();
         public string Claude { get; set; }
         public string Font { get; set; }

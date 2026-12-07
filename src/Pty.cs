@@ -19,7 +19,10 @@ namespace Goblin
         SafeFileHandle job;
         int disposed;
         readonly BlockingCollection<object> writes = new BlockingCollection<object>(512);
-        readonly object gate = new object();
+        // console handle (resize/close) and input pipe have separate locks, so a write stuck on a
+        // full pipe can never hold up closing the console or killing the job
+        readonly object consoleLock = new object(), inputLock = new object();
+        readonly ManualResetEventSlim readerDone = new ManualResetEventSlim(false);
         public readonly int Pid;
         public readonly DateTime Started = DateTime.UtcNow;
         public SafeFileHandle Job => job;
@@ -73,6 +76,7 @@ namespace Goblin
                         }
                     }
                     catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException) { }
+                    finally { readerDone.Set(); }
                 }) { IsBackground = true, Name = "pty-read" };
                 reader.Start();
 
@@ -82,23 +86,31 @@ namespace Goblin
                     {
                         foreach (var item in writes.GetConsumingEnumerable())
                         {
-                            lock (gate)
-                            {
-                                if (disposed != 0) return;
-                                if (item is string text) { var b = Encoding.UTF8.GetBytes(text); input.Write(b, 0, b.Length); input.Flush(); }
-                                else if (item is Coord c && console != IntPtr.Zero) ResizePseudoConsole(console, c);
-                            }
+                            if (disposed != 0) return;
+                            if (item is string text)
+                                lock (inputLock) { var b = Encoding.UTF8.GetBytes(text); input.Write(b, 0, b.Length); input.Flush(); }
+                            else if (item is Coord c)
+                                lock (consoleLock) { if (console != IntPtr.Zero) ResizePseudoConsole(console, c); }
                         }
                     }
                     catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is InvalidOperationException) { }
                 }) { IsBackground = true, Name = "pty-write" };
                 writer.Start();
 
+                // The waiter owns the process handle. On exit it closes the console so the output pipe
+                // reaches EOF, lets the reader drain the last lines, and only then reports the exit.
+                var proc = process;
                 var waiter = new Thread(() =>
                 {
-                    WaitForSingleObject(process, uint.MaxValue);
-                    GetExitCodeProcess(process, out var code);
-                    if (Volatile.Read(ref disposed) == 0) exited((int)code);
+                    WaitForSingleObject(proc, uint.MaxValue);
+                    GetExitCodeProcess(proc, out var code);
+                    if (Volatile.Read(ref disposed) == 0)
+                    {
+                        CloseConsole();
+                        readerDone.Wait(3000);
+                        if (Volatile.Read(ref disposed) == 0) exited((int)code);
+                    }
+                    CloseHandle(proc);
                 }) { IsBackground = true, Name = "pty-wait" };
                 waiter.Start();
             }
@@ -121,21 +133,25 @@ namespace Goblin
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return Task.FromResult(0);
             writes.CompleteAdding();
-            var proc = process; process = IntPtr.Zero;
+            var proc = process; process = IntPtr.Zero; // still owned (and closed) by the waiter
             var j = job; job = null;
-            // ClosePseudoConsole can block until output drains: never on the UI thread.
+            // ClosePseudoConsole can block until output drains: never on the UI thread, and never
+            // in the way of the job kill.
             return Task.Run(() =>
             {
-                lock (gate)
-                {
-                    try { input?.Dispose(); } catch { }
-                    if (console != IntPtr.Zero) { ClosePseudoConsole(console); console = IntPtr.Zero; }
-                }
+                var closing = Task.Run((Action)CloseConsole);
                 if (proc != IntPtr.Zero && graceMs > 0) WaitForSingleObject(proc, (uint)graceMs);
                 j?.Dispose();
+                closing.Wait(2000);
+                Task.Run(() => { lock (inputLock) { try { input?.Dispose(); } catch { } } }).Wait(1000);
+                readerDone.Wait(1000);
                 try { output?.Dispose(); } catch { }
-                if (proc != IntPtr.Zero) CloseHandle(proc);
             });
+        }
+
+        void CloseConsole()
+        {
+            lock (consoleLock) { if (console != IntPtr.Zero) { ClosePseudoConsole(console); console = IntPtr.Zero; } }
         }
 
         static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }

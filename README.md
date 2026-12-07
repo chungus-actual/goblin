@@ -7,7 +7,11 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | Host | .NET Framework 4.8 WinForms (in-box) + WebView2 |
 | Terminal | xterm.js 5.5 + WebGL, fit, unicode11, web-links |
 | Shells | Claude Code, PowerShell 7, Windows PowerShell, cmd, each WSL distro, Git Bash (detected at start) |
-| Per tab | own ConPTY + job object (tree kill on close, CPU / memory / process accounting) |
+| Per tab | own ConPTY + job object (tree kill on close, CPU / memory / process accounting); WebGL only while visible |
+| Folder tracking | OSC 7 and OSC 9;9 from the shell prompt (DUP, FOLDER, branch, footer follow `cd`) |
+| Tab names | Claude Code tabs take Claude's title, other tabs the current folder; duplicates numbered |
+| History | last 12 closed tabs (and tabs open at quit): shell, folder, args; launcher row, one click reopens; nothing reopens by itself |
+| Claude usage | NAV readout from Claude Code's own cache (`cachedUsageUtilization` in `~\.claude.json`): 5H / WK / per-model %, time to reset; dims when 6 h stale; never fetched |
 | State | `%LOCALAPPDATA%\Goblin\state.json` |
 | Install | `.\install.ps1` (`-ContextMenu` adds "Goblin here" to folders); never stops a running Goblin, the new build loads on next launch |
 | Launch | `Goblin.exe [dir]`, `Goblin.exe -s <shell> <dir>`; a second launch hands off to the running window |
@@ -19,16 +23,17 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 |---|---|
 | Ctrl+Shift+T | launcher |
 | Ctrl+Shift+D | duplicate tab |
-| Ctrl+Shift+W | close tab (live tabs: press twice) |
+| Ctrl+Shift+W | close tab (live tabs and running Claude Code: press twice; same for card CLOSE and quit) |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous (NAV included) |
-| Ctrl+` | NAV |
-| Ctrl+1..9 | tab n |
+| Ctrl+` | NAV; on NAV, oldest READY tab (else last tab) |
+| Ctrl+1..8 / Ctrl+9 | tab n / last tab |
+| Wheel on tab strip | scroll tabs |
 | Ctrl+C with selection, Ctrl+Shift+C | copy |
 | Ctrl+V, Ctrl+Shift+V, right-click | paste (right-click copies when there is a selection) |
 | Ctrl+= / Ctrl+- / Ctrl+0 | font size |
 | Ctrl+click | open link |
 | Launcher: Alt+1..9, ↑↓, Tab, Enter | shell, pick, complete path, launch |
-| NAV: 1..9, N | open tab, launcher |
+| NAV: 1..9, N, Enter | open tab, launcher, oldest READY |
 | Exited tab: Enter | restart |
 
 ## state.json
@@ -49,5 +54,7 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | READY | was live 3 s+, went quiet while you were elsewhere; flashes the taskbar |
 | QUIET | idle |
 | EXIT n | process ended |
+
+Cards sort READY (oldest first), LIVE, QUIET, EXIT.
 
 Taskbar: marquee while any tab is live, full bar when one is ready.

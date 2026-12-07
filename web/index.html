@@ -16,7 +16,7 @@
   </nav>
   <div id="drag"></div>
   <div id="win">
-    <button data-w="mic" aria-label="Dictate"><i class="g">&#xEB51;</i></button>
+    <button data-w="mic" aria-label="Dictate"><i class="g">&#xF036C;</i></button>
     <button data-w="min" aria-label="Minimize"><i class="g">&#xEABA;</i></button>
     <button data-w="max" aria-label="Maximize"><i class="g">&#xEAB9;</i></button>
     <button data-w="quit" aria-label="Close"><i class="g">&#xEAB8;</i><span class="armed-label"></span></button>
@@ -31,6 +31,7 @@
       <div class="ro"><label>CPU</label><b id="r-cpu">0%</b><i class="meter"><s id="m-cpu"></s></i></div>
       <div class="ro"><label>RAM</label><b id="r-ram">0</b><i class="meter"><s id="m-ram"></s></i></div>
       <div class="ro"><label>GOBLIN</label><b id="r-app">0</b></div>
+      <div class="ro cc" id="ro-cc" hidden></div>
       <div class="ro"><label>TIME</label><b id="r-clock">00:00</b></div>
       <div class="acts">
         <button class="key" data-act="new"><i class="g">&#xEA60;</i>NEW</button>
@@ -48,6 +49,7 @@
   <div class="plate" id="launch-plate">
     <span class="legend">LAUNCH</span>
     <div id="shells"></div>
+    <div id="hist"></div>
     <div id="dirrow">
       <input id="dir" spellcheck="false" autocomplete="off">
       <input id="args" spellcheck="false" autocomplete="off" placeholder="args">

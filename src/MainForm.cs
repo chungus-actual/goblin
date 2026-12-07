@@ -6,6 +6,8 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,8 +20,10 @@ namespace Goblin
 {
     sealed class Tab
     {
-        public string Id, Cwd, Extra; public Shell Shell; public Pty Pty;
+        public string Id, Cwd, Extra, Here; public Shell Shell; public Pty Pty;
         public long LastCpu; public DateTime LastCpuAt; public string Branch; public DateTime BranchAt;
+        public object Gen;     // identity of the live PTY: output/exit from an older one is dropped
+        public long Inflight;  // chars posted to the page and not yet written by xterm
     }
 
     sealed class MainForm : Form
@@ -166,10 +170,20 @@ namespace Goblin
                 case "restart": if (tab != null) { Kill(tab); Spawn(id, tab.Shell.Id, tab.Cwd, tab.Extra, N(m, "cols"), N(m, "rows")); } break;
                 case "input": tab?.Pty?.Write(S(m, "data") ?? ""); break;
                 case "resize": tab?.Pty?.Resize(N(m, "cols"), N(m, "rows")); break;
-                case "close": if (tab != null) { Kill(tab); tabs.Remove(id); } break;
+                case "ack": if (tab != null && m.TryGetValue("n", out var n)) { long v = Convert.ToInt64(n); if (Interlocked.Add(ref tab.Inflight, -v) < 0) Interlocked.Exchange(ref tab.Inflight, 0); } break;
+                case "cwd": var here = S(m, "cwd"); if (tab != null && !string.IsNullOrEmpty(here) && Directory.Exists(here)) { tab.Here = here; tab.BranchAt = DateTime.MinValue; } break;
+                case "close":
+                    if (tab != null)
+                    {
+                        Remember(tab); Kill(tab); tabs.Remove(id); state.Save();
+                        lock (outLock) pending.Remove(id);
+                    }
+                    break;
+                case "reopen": SendHistory(); break;
                 case "explorer": var path = S(m, "path"); if (Directory.Exists(path)) Process.Start("explorer.exe", "\"" + path + "\""); break;
                 case "open": OpenUrl(S(m, "url")); break;
-                case "drag": Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); break;
+                // the move loop is modal: run it after this handler returns, not inside it
+                case "drag": BeginInvoke((Action)(() => { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); })); break;
                 case "max": WindowState = IsMaximized() ? FormWindowState.Normal : FormWindowState.Maximized; break;
                 case "min": WindowState = FormWindowState.Minimized; break;
                 case "quit": quitting = true; Close(); break;
@@ -194,9 +208,54 @@ namespace Goblin
                 lastShell = state.LastShell,
                 home,
                 recent = state.RecentPlaces(),
+                history = state.History,
                 max = IsMaximized(),
             });
-            HandleArgs(launchArgs); launchArgs = null;
+            var args = launchArgs; launchArgs = null;
+            HandleArgs(args);
+            lastUsage = DateTime.MinValue; PushUsage();
+        }
+
+        void SendHistory() => Send(new { type = "history", history = state.History });
+
+        // a light list of tabs to reopen in one click: shell, folder, args (nothing reopens by itself)
+        void Remember(Tab t)
+        {
+            if (t?.Shell == null) return;
+            state.History.RemoveAll(h => h.Shell == t.Shell.Id && string.Equals(h.Cwd, t.Cwd, StringComparison.OrdinalIgnoreCase) && (h.Extra ?? "") == (t.Extra ?? ""));
+            state.History.Insert(0, new HistItem { Shell = t.Shell.Id, Cwd = t.Cwd, Extra = t.Extra ?? "", T = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds });
+            if (state.History.Count > 12) state.History.RemoveRange(12, state.History.Count - 12);
+        }
+
+        // ---------------------------------------------------------------- claude usage
+        // Claude Code caches its own plan utilization in ~/.claude.json; read it, never fetch it.
+        DateTime lastUsage = DateTime.MinValue;
+        void PushUsage()
+        {
+            string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude.json");
+            DateTime mt;
+            try { mt = File.GetLastWriteTimeUtc(file); } catch { return; }
+            if (mt == lastUsage) return;
+            lastUsage = mt;
+            Task.Run(() =>
+            {
+                try
+                {
+                    string text;
+                    using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var r = new StreamReader(fs)) text = r.ReadToEnd();
+                    var root = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(text);
+                    if (!(root.TryGetValue("cachedUsageUtilization", out var cu) && cu is Dictionary<string, object> cache)) return;
+                    if (!(cache.TryGetValue("utilization", out var ut) && ut is Dictionary<string, object> u)) return;
+                    var windows = new List<object>();
+                    foreach (var key in new[] { "five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet" })
+                        if (u.TryGetValue(key, out var w) && w is Dictionary<string, object> win && win.TryGetValue("utilization", out var pct) && pct != null)
+                            windows.Add(new { key, pct = Convert.ToDouble(win.TryGetValue("utilization_precise", out var p2) && p2 != null ? p2 : pct), resets = win.TryGetValue("resets_at", out var ra) ? ra as string : null });
+                    long fetched = cache.TryGetValue("fetchedAtMs", out var f) && f != null ? Convert.ToInt64(f) : 0;
+                    BeginInvoke((Action)(() => Send(new { type = "usage", fetched, windows })));
+                }
+                catch { lastUsage = DateTime.MinValue; } // mid-write: try again next tick
+            });
         }
 
         void SendPlaces()
@@ -229,13 +288,20 @@ namespace Goblin
             try { cwd = Path.GetFullPath(Environment.ExpandEnvironmentVariables(cwd)); } catch { }
             if (!Directory.Exists(cwd)) { Send(new { type = "error", id, msg = "no such folder: " + cwd }); return; }
             if (!tabs.TryGetValue(id, out var tab)) tabs[id] = tab = new Tab { Id = id };
-            tab.Shell = shell; tab.Cwd = cwd; tab.Extra = extra;
+            tab.Shell = shell; tab.Cwd = cwd; tab.Extra = extra; tab.Here = null;
+            var gen = new object();
+            tab.Gen = gen; Interlocked.Exchange(ref tab.Inflight, 0);
+            lock (outLock) pending.Remove(id);
             try
             {
-                Pty pty = null;
-                pty = new Pty(Shells.CommandLine(shell, cwd, extra), cwd, Math.Max((short)20, cols), Math.Max((short)5, rows),
-                    data => Queue(id, data),
-                    code => BeginInvoke((Action)(() => { if (tab.Pty == pty) { Flush(); Send(new { type = "exit", id, code }); tab.Pty.Dispose(); tab.Pty = null; } })));
+                var pty = new Pty(Shells.CommandLine(shell, cwd, extra), cwd, Math.Max((short)20, cols), Math.Max((short)5, rows),
+                    data => { if (tab.Gen == gen) Queue(tab, gen, data); },
+                    code => BeginInvoke((Action)(() =>
+                    {
+                        if (tab.Gen != gen) return;
+                        Flush(); Send(new { type = "exit", id, code });
+                        tab.Gen = null; var p = tab.Pty; tab.Pty = null; p?.Dispose();
+                    })));
                 tab.Pty = pty; tab.LastCpu = 0; tab.LastCpuAt = DateTime.UtcNow;
                 tab.Branch = Places.GitBranch(cwd); tab.BranchAt = DateTime.UtcNow;
                 state.LastShell = shell.Id; state.Touch(cwd); state.Save();
@@ -244,18 +310,24 @@ namespace Goblin
             catch (Exception ex) { Send(new { type = "error", id, msg = ex.Message }); }
         }
 
-        Task Kill(Tab tab) { var p = tab.Pty; tab.Pty = null; return p?.Close(2000) ?? Task.FromResult(0); }
+        Task Kill(Tab tab) { tab.Gen = null; var p = tab.Pty; tab.Pty = null; return p?.Close(2000) ?? Task.FromResult(0); }
 
-        void Queue(string id, string data)
+        const long InflightCap = 4 << 20; // chars
+
+        // Runs on the tab's reader thread. Blocking here is the backpressure: once the page is
+        // 4M chars behind, the reader stops pulling from ConPTY and the producer stalls on its pipe.
+        void Queue(Tab tab, object gen, string data)
         {
+            bool post = false;
             lock (outLock)
             {
-                if (!pending.TryGetValue(id, out var sb)) pending[id] = sb = new StringBuilder();
+                if (!pending.TryGetValue(tab.Id, out var sb)) pending[tab.Id] = sb = new StringBuilder();
                 sb.Append(data);
-                if (flushQueued) return;
-                flushQueued = true;
+                if (!flushQueued) { flushQueued = true; post = true; }
             }
-            try { BeginInvoke((Action)Flush); } catch (InvalidOperationException) { }
+            if (post) try { BeginInvoke((Action)Flush); } catch (InvalidOperationException) { return; }
+            for (int waited = 0; Interlocked.Read(ref tab.Inflight) > InflightCap && tab.Gen == gen && waited < 30000; waited += 5)
+                Thread.Sleep(5);
         }
 
         void Flush()
@@ -268,7 +340,12 @@ namespace Goblin
                 foreach (var p in pending.Values) p.Clear();
             }
             if (core == null) return;
-            foreach (var p in batch) core.PostWebMessageAsString("\u0001" + p.Key + "\u0001" + p.Value.Replace('\0', ' '));
+            foreach (var p in batch)
+            {
+                if (!tabs.TryGetValue(p.Key, out var t)) continue;
+                Interlocked.Add(ref t.Inflight, p.Value.Length);
+                core.PostWebMessageAsString("\u0001" + p.Key + "\u0001" + p.Value.Replace('\0', ' '));
+            }
         }
 
         // ---------------------------------------------------------------- stats
@@ -287,13 +364,14 @@ namespace Goblin
                     t.LastCpu = c; t.LastCpuAt = now;
                 }
                 long mem = Native.JobPids(t.Pty.Job).Sum(pid => Native.PrivateBytes(pid));
-                if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Cwd); t.BranchAt = now; }
+                if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Here ?? t.Cwd); t.BranchAt = now; }
                 per[t.Id] = new { cpu, mem, procs, branch = t.Branch, up = (long)(now - t.Pty.Started).TotalMilliseconds };
             }
             long app = Native.PrivateBytes(SelfPid);
             try { foreach (var p in core.Environment.GetProcessInfos()) app += Native.PrivateBytes(p.ProcessId); } catch { }
             Native.SystemMem(out ulong total, out ulong avail);
             Send(new { type = "stats", cpu = Native.SystemCpu(), memUsed = (long)(total - avail), memTotal = (long)total, app, tabs = per });
+            PushUsage();
         }
 
         // ---------------------------------------------------------------- lifecycle
@@ -307,6 +385,7 @@ namespace Goblin
             state.Max = IsMaximized();
             var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             state.Bounds = new[] { r.X, r.Y, r.Width, r.Height };
+            foreach (var t in tabs.Values.Reverse()) Remember(t); // open tabs land in history, nothing auto-reopens
             state.Save();
             Hide();
             Task.WaitAll(tabs.Values.Select(Kill).ToArray(), 2500);
@@ -328,10 +407,22 @@ namespace Goblin
                 {
                     try
                     {
-                        using (var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1))
+                        // this user only, never over the network; bounded read so a stalled client
+                        // can't wedge the handoff
+                        var sec = new PipeSecurity();
+                        sec.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
+                        sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
+                        using (var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, sec))
                         {
                             server.WaitForConnection();
-                            string msg = new StreamReader(server, Encoding.UTF8).ReadToEnd();
+                            var buf = new byte[8192]; int total = 0;
+                            while (total < buf.Length)
+                            {
+                                var read = server.ReadAsync(buf, total, buf.Length - total);
+                                if (!read.Wait(2000) || read.Result == 0) break;
+                                total += read.Result;
+                            }
+                            string msg = Encoding.UTF8.GetString(buf, 0, total);
                             BeginInvoke((Action)(() =>
                             {
                                 if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
@@ -348,7 +439,8 @@ namespace Goblin
 
         void HandleArgs(string[] args)
         {
-            if (!pageReady || args == null || args.Length == 0) return;
+            if (args == null || args.Length == 0) return;
+            if (!pageReady) { launchArgs = args; return; } // replayed by SendInit
             string shell = null, dir = null;
             for (int i = 0; i < args.Length; i++)
             {
