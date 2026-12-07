@@ -70,7 +70,7 @@ body.at-nav #terms, body.at-nav #foot, body.at-nav #exitbar { display: none !imp
 body:not(.at-nav) #nav { display: none; }
 
 #terms { position: relative; min-height: 0; margin: 6px 4px 0 12px; }
-.term { position: absolute; inset: 0; visibility: hidden; }
+.term { position: absolute; inset: 0; visibility: hidden; isolation: isolate; }
 .term.on { visibility: visible; }
 .xterm { height: 100%; }
 .xterm .xterm-viewport { background: transparent !important; }
@@ -82,7 +82,7 @@ body:not(.at-nav) #nav { display: none; }
 #foot { display: flex; gap: 18px; align-items: center; height: 22px; padding: 0 12px; font: 400 11px/1 'JBM'; letter-spacing: 0; color: var(--ink-3); border-top: 1px solid var(--stroke); white-space: nowrap; overflow: hidden; }
 #foot .sp { flex: 1; }
 #f-branch:not(:empty)::before { content: "\E725  "; font-family: 'Sym'; }
-#exitbar { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px; background: var(--bg); border: 1px solid var(--stroke-hi); }
+#exitbar { position: absolute; z-index: 20; left: 50%; bottom: 40px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px; background: var(--bg); border: 1px solid var(--stroke-hi); }
 #exit-code { font: 700 13px/1 'JBM'; letter-spacing: .04em; padding: 0 10px; color: var(--ink-2); }
 #exitbar.bad #exit-code { color: var(--red); }
 
