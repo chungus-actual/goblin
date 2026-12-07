@@ -32,7 +32,7 @@
   for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
   const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
   // appearance, as saved by the host (state.json); the settings drawer edits it live
-  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, profiles: {} };
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, profiles: {} };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
   const schemeName = id => { const p = cfg.profiles[id]?.scheme; return SCHEMES[p] ? p : SCHEMES[cfg.scheme] ? cfg.scheme : 'DECK'; };
@@ -499,7 +499,7 @@
   function usage(d) { usageData = d; renderUsage(); }
   function renderUsage() {
     const box = $('#ro-cc'), d = usageData;
-    if (!d || !d.windows?.length) { box.hidden = true; return; }
+    if (!cfg.usage || !d || !d.windows?.length) { box.hidden = true; return; }
     const names = { five_hour: '5H', seven_day: 'WK', seven_day_opus: 'OPUS', seven_day_sonnet: 'SONNET' };
     const stale = Date.now() - d.fetched > 6 * 3600e3;
     box.hidden = false; box.classList.toggle('stale', stale);
@@ -716,6 +716,7 @@
     $('#s-line').value = lineHeight; $('#o-line').textContent = lineHeight.toFixed(2);
     seg('#s-cursor', cfg.cursor); $('#s-blink').classList.toggle('on', cfg.blink);
     $('#s-webgl').classList.toggle('on', webgl); $('#s-webgl').textContent = webgl ? 'ON' : 'OFF';
+    $('#s-usage').classList.toggle('on', cfg.usage); $('#s-usage').textContent = cfg.usage ? 'ON' : 'OFF';
     seg('#s-scroll', cfg.scrollback);
   }
   function renderFonts() {
@@ -765,6 +766,7 @@
     else if (g.id === 's-scroll') cfg.scrollback = +b.dataset.v;
     else if (b.id === 's-blink') cfg.blink = !cfg.blink;
     else if (b.id === 's-webgl') webgl = !webgl;
+    else if (b.id === 's-usage') { cfg.usage = !cfg.usage; renderUsage(); }
     else if (b.id === 's-face') { $('#s-fonts').hidden = !$('#s-fonts').hidden; return renderFonts(); }
     else if (b.dataset.f !== undefined) { cfg.font = b.dataset.f || null; $('#s-fonts').hidden = true; document.fonts.load(`${fontSize}px ${fontChain()}`).catch(() => { }).finally(() => { applyLook(); renderSettings(); }); save(); return; }
     else if (b.dataset.p !== undefined && b.classList.contains('prof')) { openProf = openProf === b.dataset.p ? null : b.dataset.p; renderUI(); return renderProfiles(); }

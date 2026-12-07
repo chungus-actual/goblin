@@ -288,6 +288,7 @@ namespace Goblin
             state.Cursor = Pick("cursor", state.Cursor, "bar", "block", "underline");
             if (m.TryGetValue("blink", out var bl) && bl is bool b1) state.CursorBlink = b1;
             if (m.TryGetValue("webgl", out var gl) && gl is bool b2) state.WebGL = b2;
+            if (m.TryGetValue("usage", out var us) && us is bool b3) state.Usage = b3;
             state.Scrollback = (int)D("scrollback", 0, 200000, state.Scrollback);
             if (m.TryGetValue("scheme", out var sc)) state.Scheme = Name(sc) ?? "DECK";
             if (m.ContainsKey("accent")) state.Accent = Hex(m["accent"]);
@@ -323,7 +324,7 @@ namespace Goblin
                 look = new
                 {
                     opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
-                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
+                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
                     profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
                 },
                 lastShell = state.LastShell,
@@ -360,6 +361,7 @@ namespace Goblin
         DateTime lastUsage = DateTime.MinValue;
         void PushUsage()
         {
+            if (!state.Usage) { lastUsage = DateTime.MinValue; return; }
             string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude.json");
             DateTime mt;
             try { mt = File.GetLastWriteTimeUtc(file); } catch { return; }
