@@ -74,6 +74,21 @@ namespace Goblin
             DwmExtendFrameIntoClientArea(hwnd, ref m);      // keeps the DWM shadow
         }
 
+        // see-through window: null = opaque; "clear" = per-pixel alpha, no blur (blur-behind with an
+        // empty region); "blur" / "mica" = the Win11 system backdrop under the page's alpha
+        public static void Glass(IntPtr hwnd, string mode)
+        {
+            bool backdrop = mode == "blur" || mode == "mica";
+            var m = backdrop ? new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 } : new Margins { Top = 1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref m);
+            int type = mode == "blur" ? 3 : mode == "mica" ? 2 : 1; // DWMSBT_TRANSIENTWINDOW / MAINWINDOW / NONE
+            DwmSetWindowAttribute(hwnd, 38, ref type, 4);
+            IntPtr rgn = mode == "clear" ? CreateRectRgn(0, 0, -1, -1) : IntPtr.Zero;
+            var bb = new BlurBehind { dwFlags = mode == "clear" ? 3u : 1u, fEnable = mode == "clear", hRgnBlur = rgn };
+            DwmEnableBlurBehindWindow(hwnd, ref bb);
+            if (rgn != IntPtr.Zero) DeleteObject(rgn);
+        }
+
         public static void Flash(IntPtr hwnd)
         {
             var f = new FlashInfo { cbSize = (uint)Marshal.SizeOf(typeof(FlashInfo)), hwnd = hwnd, dwFlags = 2 | 12, uCount = 3 };
@@ -126,6 +141,10 @@ namespace Goblin
                 ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
         }
         [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct BlurBehind { public uint dwFlags; [MarshalAs(UnmanagedType.Bool)] public bool fEnable; public IntPtr hRgnBlur; [MarshalAs(UnmanagedType.Bool)] public bool fTransitionOnMaximized; }
+        [DllImport("dwmapi.dll")] static extern int DwmEnableBlurBehindWindow(IntPtr h, ref BlurBehind b);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
         [StructLayout(LayoutKind.Sequential)] struct FlashInfo { public uint cbSize; public IntPtr hwnd; public uint dwFlags, uCount, dwTimeout; }
 
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(SafeFileHandle j, int c, out BasicAccounting i, uint n, IntPtr r);

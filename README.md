@@ -33,6 +33,7 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | Ctrl+C with selection, Ctrl+Shift+C | copy |
 | Ctrl+V, Ctrl+Shift+V, right-click | paste (right-click copies when there is a selection) |
 | Ctrl+= / Ctrl+- / Ctrl+0 | font size |
+| Ctrl+, | settings (gear in the title bar); changes apply live and save to state.json |
 | Ctrl+click | open link |
 | Launcher: Alt+1..9, ↑↓, Tab, Enter | shell, pick, complete path, launch |
 | NAV: 1..9, N, Enter | open tab, launcher, oldest READY |
@@ -48,6 +49,13 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | `LineHeight` | 1.12 | 1 = the font's natural height (Windows Terminal) |
 | `WebGL` | true | false = DOM renderer, ~55 MB less, slower on heavy output |
 | `Claude` | | path to claude.exe when not in `~\.local\bin` or PATH |
+| `Opacity` | 1 | 0.2 to 1; below 1 the window is see-through |
+| `Backdrop` | `clear` | behind a see-through window: `clear` (no blur), `blur` (acrylic), `mica` |
+| `Cursor` / `CursorBlink` | `bar` / true | `bar`, `block`, `underline` |
+| `Scrollback` | 10000 | lines per tab |
+| `Scheme` / `Accent` | `DECK` / | default colour scheme; tab icon colour `#rrggbb` |
+| `Profiles` | `{}` | per shell id (`cc`, `pwsh`, `wsl:Ubuntu`...): `{ "Scheme": "Tango Dark", "Accent": "#f2c879" }` |
+| `Schemes` | `{}` | extra schemes by name, xterm theme keys: `background`, `foreground`, `cursor`, `selectionBackground`, `black` .. `brightWhite` |
 
 ## NAV states
 

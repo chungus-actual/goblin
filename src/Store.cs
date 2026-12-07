@@ -8,6 +8,7 @@ using System.Web.Script.Serialization;
 namespace Goblin
 {
     sealed class RootDir { public string Path { get; set; } public int Depth { get; set; } = 1; }
+    sealed class Profile { public string Scheme { get; set; } public string Accent { get; set; } }
     sealed class HistItem { public string Shell { get; set; } public string Cwd { get; set; } public string Extra { get; set; } public long T { get; set; } }
 
     sealed class State
@@ -24,6 +25,15 @@ namespace Goblin
         public string Font { get; set; }
         public double LineHeight { get; set; } = 1.12;
         public bool WebGL { get; set; } = true;
+        public double Opacity { get; set; } = 1;
+        public string Backdrop { get; set; } = "clear";
+        public string Cursor { get; set; } = "bar";
+        public bool CursorBlink { get; set; } = true;
+        public int Scrollback { get; set; } = 10000;
+        public string Scheme { get; set; } = "DECK";
+        public string Accent { get; set; }
+        public Dictionary<string, Profile> Profiles { get; set; } = new Dictionary<string, Profile>();
+        public Dictionary<string, Dictionary<string, string>> Schemes { get; set; } = new Dictionary<string, Dictionary<string, string>>();
 
         // GOBLIN_PROFILE=x gives a separate window, state and webview profile (testing beside the daily one)
         public static readonly string Suffix = Environment.GetEnvironmentVariable("GOBLIN_PROFILE") is string pr && pr.Length > 0 ? "-" + pr : "";
@@ -184,5 +194,30 @@ namespace Goblin
         }
 
         static long Ms(DateTime utc) => (long)(utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+
+        // installed fixed-pitch families: 'i' and 'W' runs measure the same
+        public static List<string> MonoFonts()
+        {
+            var list = new List<string>();
+            using (var col = new System.Drawing.Text.InstalledFontCollection())
+                foreach (var fam in col.Families)
+                {
+                    try
+                    {
+                        if (fam.Name.StartsWith("@") || !fam.IsStyleAvailable(System.Drawing.FontStyle.Regular)) continue;
+                        using (var f = new System.Drawing.Font(fam, 12))
+                        {
+                            var fl = System.Windows.Forms.TextFormatFlags.NoPadding;
+                            int a = System.Windows.Forms.TextRenderer.MeasureText("iiiiiiiiii", f, System.Drawing.Size.Empty, fl).Width;
+                            int b = System.Windows.Forms.TextRenderer.MeasureText("WWWWWWWWWW", f, System.Drawing.Size.Empty, fl).Width;
+                            int c = System.Windows.Forms.TextRenderer.MeasureText("0000000000", f, System.Drawing.Size.Empty, fl).Width;
+                            if (a > 20 && Math.Abs(a - b) <= 1 && Math.Abs(a - c) <= 1) list.Add(fam.Name);
+                        }
+                    }
+                    catch { }
+                }
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            return list;
+        }
     }
 }

@@ -8,13 +8,37 @@
   const ICON = { cc: cp(0xF06C4), pwsh: cp(0xEBC7), ps: cp(0xF0A0A), cmd: cp(0xEBC4), wsl: cp(0xEBC6), ubuntu: cp(0xEBC9), bash: cp(0xEBCA) };
   const iconOf = s => s.Kind === 'wsl' && /ubuntu/i.test(s.Label) ? ICON.ubuntu : ICON[s.Kind] || cp(0xEA85);
   // bundled symbols are Nerd Fonts v3; installed Hack NF / any NF v2 covers the legacy codepoints (U+F500-FD46)
-  let FONT = "'JBM', 'Sym', 'Hack NF', 'Hack Nerd Font', 'Symbols Nerd Font', Consolas, monospace";
-  const THEME = {
-    background: '#090e10', foreground: '#e2e9e4', cursor: '#63f7a6', cursorAccent: '#090e10',
-    selectionBackground: 'rgba(99,247,166,.28)', selectionInactiveBackground: 'rgba(141,163,153,.22)',
-    black: '#0e1517', red: '#ff6b6b', green: '#63f7a6', yellow: '#f2c879', blue: '#7aa8ff', magenta: '#c59cff', cyan: '#5fe0d0', white: '#c9d4ce',
-    brightBlack: '#56685f', brightRed: '#ff9090', brightGreen: '#9dffc8', brightYellow: '#ffe0a3', brightBlue: '#a6c6ff', brightMagenta: '#dcc2ff', brightCyan: '#9cf0e6', brightWhite: '#f4f8f5',
+  const BASE_FONT = "'JBM', 'Sym', 'Hack NF', 'Hack Nerd Font', 'Symbols Nerd Font', Consolas, monospace";
+  // background, foreground, cursor, selection, then the 16 ANSI colours
+  const KEYS16 = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+  const RAW = {
+    'DECK': ['#090e10', '#e2e9e4', '#63f7a6', 'rgba(99,247,166,.28)', '#0e1517 #ff6b6b #63f7a6 #f2c879 #7aa8ff #c59cff #5fe0d0 #c9d4ce #56685f #ff9090 #9dffc8 #ffe0a3 #a6c6ff #dcc2ff #9cf0e6 #f4f8f5'],
+    'DECK AMBER': ['#0d0a07', '#efe4cf', '#ffb547', 'rgba(255,181,71,.26)', '#17120c #ff6b5b #b8d67a #ffb547 #8fb0e8 #d79ad8 #7fd4c4 #d6cbb4 #6b5f4b #ff9384 #d2eb9c #ffd28a #b4ccf5 #ebc0ec #a8eadf #fbf5e8'],
+    'DECK COBALT': ['#070b14', '#dfe6f2', '#7aa8ff', 'rgba(122,168,255,.28)', '#0d1320 #ff6b81 #63f7a6 #f2c879 #7aa8ff #c59cff #5fd8f0 #c5cee0 #4d5b78 #ff94a5 #9dffc8 #ffe0a3 #a9c6ff #dcc2ff #9ae9f8 #f3f6fb'],
+    'DECK OXIDE': ['#0f0909', '#ecdfdc', '#ff7a6b', 'rgba(255,122,107,.26)', '#1a1010 #ff6b6b #8fd694 #f2c879 #7aa8ff #e39ac2 #6fd3c8 #d4c6c3 #6e5856 #ff9a9a #b5ecb9 #ffe0a3 #a6c6ff #f2c0dc #a2ebe2 #faf3f1'],
+    'Tango Dark': ['#000000', '#d3d7cf', '#ffffff', '', '#000000 #cc0000 #4e9a06 #c4a000 #3465a4 #75507b #06989a #d3d7cf #555753 #ef2929 #8ae234 #fce94f #729fcf #ad7fa8 #34e2e2 #eeeeec'],
+    'Campbell': ['#0c0c0c', '#cccccc', '#ffffff', '', '#0c0c0c #c50f1f #13a10e #c19c00 #0037da #881798 #3a96dd #cccccc #767676 #e74856 #16c60c #f9f1a5 #3b78ff #b4009e #61d6d6 #f2f2f2'],
+    'One Half Dark': ['#282c34', '#dcdfe4', '#ffffff', '', '#282c34 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #dcdfe4 #5a6374 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #dcdfe4'],
+    'Solarized Dark': ['#002b36', '#839496', '#ffffff', '', '#002b36 #dc322f #859900 #b58900 #268bd2 #d33682 #2aa198 #eee8d5 #073642 #cb4b16 #586e75 #657b83 #839496 #6c71c4 #93a1a1 #fdf6e3'],
+    'Dracula': ['#282a36', '#f8f8f2', '#f8f8f2', '', '#21222c #ff5555 #50fa7b #f1fa8c #bd93f9 #ff79c6 #8be9fd #f8f8f2 #6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff'],
   };
+  const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; };
+  const SCHEMES = {};
+  function addScheme(name, bg, fg, cursor, sel, colors) {
+    const th = { background: bg, foreground: fg, cursor, cursorAccent: bg, selectionBackground: sel || hexA(fg, .26), selectionInactiveBackground: hexA(fg, .16) };
+    colors.forEach((c, i) => th[KEYS16[i]] = c);
+    SCHEMES[name] = th;
+  }
+  for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
+  const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
+  // appearance, as saved by the host (state.json); the settings drawer edits it live
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, profiles: {} };
+  const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
+  const glass = () => cfg.opacity < 0.995;
+  const schemeName = id => { const p = cfg.profiles[id]?.scheme; return SCHEMES[p] ? p : SCHEMES[cfg.scheme] ? cfg.scheme : 'DECK'; };
+  const accentOf = id => cfg.profiles[id]?.accent || cfg.accent || '';
+  // see-through: cells on the default background draw nothing and #view's tinted surface shows
+  function themeFor(t) { const s = SCHEMES[schemeName(t.shell.Id)]; return glass() ? { ...s, background: 'rgba(0,0,0,0)' } : s; }
 
   const tabs = new Map();
   let order = [], active = 'nav', seq = 0;
@@ -60,7 +84,12 @@
     const t = tabs.get(d.id);
     switch (d.type) {
       case 'init':
-        shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = baseSize = d.fontSize || 14; if (d.lineHeight >= 0.8 && d.lineHeight <= 2) lineHeight = d.lineHeight; recent = d.recent || []; history = d.history || [];
+        shells = d.shells; home = d.home; webgl = d.webgl !== false; cfg.font = d.font || null; fontSize = baseSize = d.fontSize || 14; if (d.lineHeight >= 0.8 && d.lineHeight <= 2) lineHeight = d.lineHeight; recent = d.recent || []; history = d.history || [];
+        if (d.look) {
+          for (const [n, th] of Object.entries(d.look.schemes || {})) if (th?.background && th?.foreground) addScheme(n, th.background, th.foreground, th.cursor || th.foreground, th.selectionBackground, KEYS16.map(k => th[k] || SCHEMES.DECK[k]));
+          const { schemes, ...rest } = d.look; Object.assign(cfg, rest, { profiles: d.look.profiles || {} });
+        }
+        applyLook();
         L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
         if (d.tabs?.length) { restoring = new Map(d.tabs.map(x => [x.id, x])); restoreActive = d.active; }
         setMax(d.max); boot(); break;
@@ -71,6 +100,7 @@
       case 'exit': if (t) { t.status = 'exited'; t.code = d.code; t.live = false; if (!visible(t)) markReady(t); paint(t); } break;
       case 'history': history = d.history || []; if (!$('#launch').hidden) renderHistory(); break;
       case 'usage': usage(d); break;
+      case 'fonts': fontList = d.list || []; renderFonts(); break;
       case 'error': toast(d.msg); if (t && t.status === 'starting') removeTab(t.id); break;
       case 'stats': stats(d); break;
       case 'win': setMax(d.max); break;
@@ -128,8 +158,8 @@
 
   function makeTerm(t) {
     const term = new Terminal({
-      fontFamily: FONT, fontSize, lineHeight, cursorBlink: true, cursorStyle: 'bar', cursorWidth: 2, scrollback: 10000,
-      allowProposedApi: true, theme: THEME, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, customGlyphs: true,
+      fontFamily: fontChain(), fontSize, lineHeight, cursorBlink: cfg.blink, cursorStyle: cfg.cursor, cursorWidth: 2, scrollback: cfg.scrollback,
+      allowProposedApi: true, theme: themeFor(t), allowTransparency: glass(), minimumContrastRatio: 1, drawBoldTextInBrightColors: false, customGlyphs: true,
       fontWeight: 400, fontWeightBold: 700, smoothScrollDuration: 0, rescaleOverlappingGlyphs: true,
     });
     t.term = term; t.fit = new FitAddon.FitAddon();
@@ -205,6 +235,7 @@
       if (n !== t.label) { t.label = n; t.tabEl.querySelector('.nm').textContent = n; }
       t.tabEl.title = where(t) + (t.title ? '\n' + t.title : '');
     }
+    chrome();
   }
 
   function copy(t) { const s = t.term.getSelection(); if (s) navigator.clipboard.writeText(s).catch(() => { }); t.term.clearSelection(); }
@@ -213,7 +244,8 @@
   function makeTabEl(t) {
     const b = document.createElement('button');
     b.className = 'tab'; b.dataset.id = t.id; b.title = t.cwd;
-    b.innerHTML = `<i class="g">${iconOf(t.shell)}</i><span class="nm">${esc(t.label)}</span><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
+    b.innerHTML = `<i class="g ic">${iconOf(t.shell)}</i><span class="nm">${esc(t.label)}</span><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
+    tint(b, t.shell.Id);
     b.onclick = e => { if (e.target.closest('.x')) closeTab(t.id); else select(t.id); };
     b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } };
     b.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
@@ -257,7 +289,7 @@
     }
     else { buildCards(); nav(); }
     for (const x of tabs.values()) paint(x);
-    summary(); foot(); exitbar();
+    summary(); foot(); exitbar(); chrome();
   }
 
   function cycle(dir) {
@@ -305,7 +337,7 @@
   function zoom(d) {
     fontSize = d === 0 ? baseSize : Math.max(8, Math.min(32, fontSize + d));
     for (const t of tabs.values()) t.term.options.fontSize = fontSize;
-    fitAll(); post('font', { size: fontSize });
+    fitAll(); post('font', { size: fontSize }); renderValues();
   }
 
   // ------------------------------------------------------------------ activity
@@ -368,7 +400,7 @@
   }
   function makeCard(t) {
     const c = document.createElement('div');
-    c.className = 'card plate';
+    c.className = 'card plate'; tint(c, t.shell.Id);
     c.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
       <div class="top"><div class="head"><i class="g">${iconOf(t.shell)}</i><h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div><div class="title"></div></div>
       <pre></pre>
@@ -588,11 +620,140 @@
     if (globalKey(e)) e.preventDefault();
   };
 
+  // ------------------------------------------------------------------ look
+  const root = document.documentElement.style;
+  function tint(el, id) { const a = accentOf(id); el.classList.toggle('acc', !!a); a ? el.style.setProperty('--acc', a) : el.style.removeProperty('--acc'); }
+  function styleTerm(t) {
+    if (!t.term) return;
+    const o = t.term.options, gl = glass(), flip = o.allowTransparency !== gl;
+    Object.assign(o, { allowTransparency: gl, theme: themeFor(t), cursorStyle: cfg.cursor, cursorBlink: cfg.blink, scrollback: cfg.scrollback });
+    if (o.fontFamily !== fontChain()) o.fontFamily = fontChain();
+    if (o.fontSize !== fontSize) o.fontSize = fontSize;
+    if (o.lineHeight !== lineHeight) o.lineHeight = lineHeight;
+    // the GL atlas is built for one background mode: remake it when transparency flips
+    if (flip && t.gl) { detachGL(t); attachGL(t); }
+    tint(t.tabEl, t.shell.Id); if (t.card) tint(t.card, t.shell.Id);
+  }
+  function applyLook() {
+    root.setProperty('--alpha', cfg.opacity);
+    root.setProperty('--mono', fontChain());
+    document.body.classList.toggle('glass', glass());
+    for (const t of tabs.values()) styleTerm(t);
+    if (!webgl) for (const t of tabs.values()) detachGL(t); else { const t = tabs.get(active); if (t) attachGL(t); }
+    chrome(); fitAll();
+  }
+  // the view takes the active tab's scheme background; the title bar's own background has a
+  // hole where the active tab sits, so the tab and the view below it read as one see-through surface
+  let chromeFrame;
+  function chrome() {
+    cancelAnimationFrame(chromeFrame);
+    chromeFrame = requestAnimationFrame(() => {
+      const t = tabs.get(active);
+      root.setProperty('--view', t ? SCHEMES[schemeName(t.shell.Id)].background : 'var(--plate)');
+      const chip = t ? t.tabEl : $('#nav-tab'), bar = $('#bar').getBoundingClientRect();
+      let { left, right } = chip.getBoundingClientRect();
+      if (t) { const r = $('#tab-list').getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right); }
+      root.setProperty('--hx', (left - bar.left) + 'px'); root.setProperty('--hw', Math.max(0, right - left) + 'px');
+    });
+  }
+  $('#tab-list').addEventListener('scroll', chrome);
+  new ResizeObserver(chrome).observe($('#bar'));
+
+  // ------------------------------------------------------------------ settings
+  let fontList = null, openProf = null, saveTimer;
+  const S = $('#settings');
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => post('settings', { ...cfg, fontSize, lineHeight, webgl }), 200);
+  }
+  function openSettings() {
+    S.hidden = false; $('[data-w="set"]').classList.add('on');
+    if (!fontList) post('fonts');
+    renderSettings();
+    S.querySelector('.close').focus();
+  }
+  function closeSettings() {
+    S.hidden = true; $('#s-fonts').hidden = true;
+    $('[data-w="set"]').classList.remove('on');
+    tabs.get(active)?.term.focus();
+  }
+  const seg = (sel, v) => { for (const b of $(sel).children) b.classList.toggle('on', b.dataset.v === String(v)); };
+  function renderSettings() { if (!S.hidden) { renderValues(); renderFonts(); renderProfiles(); } }
+  function renderValues() {
+    $('#s-opacity').value = Math.round(cfg.opacity * 100); $('#o-opacity').textContent = Math.round(cfg.opacity * 100) + '%';
+    seg('#s-backdrop', cfg.backdrop); $('#s-backdrop').classList.toggle('idle', !glass());
+    const face = $('#s-face span'); face.textContent = cfg.font || 'JetBrains Mono'; face.style.fontFamily = fontChain();
+    $('#s-size').value = fontSize; $('#o-size').textContent = fontSize;
+    $('#s-line').value = lineHeight; $('#o-line').textContent = lineHeight.toFixed(2);
+    seg('#s-cursor', cfg.cursor); $('#s-blink').classList.toggle('on', cfg.blink);
+    $('#s-webgl').classList.toggle('on', webgl); $('#s-webgl').textContent = webgl ? 'ON' : 'OFF';
+    seg('#s-scroll', cfg.scrollback);
+  }
+  function renderFonts() {
+    const box = $('#s-fonts'); if (box.hidden) return;
+    if (!fontList) { box.innerHTML = '<li class="wait">…</li>'; return; }
+    const items = [[null, 'JetBrains Mono'], ...fontList.map(f => [f, f])];
+    box.innerHTML = items.map(([v, n]) => `<li data-f="${esc(v ?? '')}" class="${(v || null) === cfg.font ? 'on' : ''}" style="font-family:${esc(v ? `'${v.replace(/'/g, '')}', ` : '')}${esc(BASE_FONT)}">${esc(n)}</li>`).join('');
+    box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  }
+  const strip = name => { const s = SCHEMES[name]; return `<span class="strip" style="background:${s.background}">${KEYS16.slice(1, 7).map(k => `<i style="background:${s[k]}"></i>`).join('')}</span>`; };
+  function renderProfiles() {
+    const rows = [{ id: '*', label: 'DEFAULT', icon: cp(0xEB51) }, ...shells.map(s => ({ id: s.Id, label: s.Label, icon: iconOf(s) }))];
+    $('#s-profiles').innerHTML = rows.map(r => {
+      const own = r.id === '*' ? cfg.scheme : cfg.profiles[r.id]?.scheme, name = r.id === '*' ? schemeName('') : schemeName(r.id);
+      const acc = r.id === '*' ? cfg.accent : cfg.profiles[r.id]?.accent;
+      const row = `<button class="prof${openProf === r.id ? ' open' : ''}" data-p="${esc(r.id)}"${acc ? ` style="--acc:${acc}"` : ''}><i class="g">${r.icon}</i><b>${esc(r.label)}</b>${strip(name)}<em class="${own && SCHEMES[own] ? '' : 'inh'}">${esc(name)}</em></button>`;
+      if (openProf !== r.id) return row;
+      const tiles = (r.id === '*' ? [] : [[null, 'DEFAULT']]).concat(Object.keys(SCHEMES).map(n => [n, n]));
+      const cur = r.id === '*' ? cfg.scheme : cfg.profiles[r.id]?.scheme || null;
+      return row + `<div class="edit" data-p="${esc(r.id)}"><div class="tiles">${tiles.map(([v, n]) => {
+        const s = SCHEMES[v ?? schemeName('')];
+        return `<button class="tile${(SCHEMES[cur] ? cur : null) === v ? ' on' : ''}${v ? '' : ' inh'}" data-s="${esc(v ?? '')}" style="background:${s.background};color:${s.foreground}"><b>${esc(n)}</b>${KEYS16.slice(1, 7).map(k => `<i style="background:${s[k]}"></i>`).join('')}</button>`;
+      }).join('')}</div><div class="accents"><label>ACCENT</label>${['', ...ACCENTS].map(a => `<button class="sw${(acc || '') === a ? ' on' : ''}${a ? '' : ' none'}" data-a="${a}"${a ? ` style="background:${a}"` : ''} aria-label="${a || 'none'}"></button>`).join('')}</div></div>`;
+    }).join('');
+  }
+  function setProfile(id, k, v) {
+    if (id === '*') { cfg[k] = v || (k === 'scheme' ? 'DECK' : null); }
+    else { const p = { ...(cfg.profiles[id] || {}), [k]: v || null }; if (!p.scheme && !p.accent) delete cfg.profiles[id]; else cfg.profiles[id] = p; }
+    applyLook(); renderProfiles(); if (active === 'nav') nav(); save();
+  }
+  S.addEventListener('click', e => {
+    const b = e.target.closest('button, li'); if (!b) return;
+    if (b.dataset.set === 'close') return closeSettings();
+    const g = b.parentElement;
+    if (g.id === 's-backdrop') { cfg.backdrop = b.dataset.v; if (!glass()) cfg.opacity = .85; }
+    else if (g.id === 's-cursor') cfg.cursor = b.dataset.v;
+    else if (g.id === 's-scroll') cfg.scrollback = +b.dataset.v;
+    else if (b.id === 's-blink') cfg.blink = !cfg.blink;
+    else if (b.id === 's-webgl') webgl = !webgl;
+    else if (b.id === 's-face') { $('#s-fonts').hidden = !$('#s-fonts').hidden; return renderFonts(); }
+    else if (b.dataset.f !== undefined) { cfg.font = b.dataset.f || null; $('#s-fonts').hidden = true; document.fonts.load(`${fontSize}px ${fontChain()}`).catch(() => { }).finally(() => { applyLook(); renderSettings(); }); save(); return; }
+    else if (b.dataset.p !== undefined && b.classList.contains('prof')) { openProf = openProf === b.dataset.p ? null : b.dataset.p; return renderProfiles(); }
+    else if (b.dataset.s !== undefined) return setProfile(b.closest('.edit').dataset.p, 'scheme', b.dataset.s);
+    else if (b.dataset.a !== undefined) return setProfile(b.closest('.edit').dataset.p, 'accent', b.dataset.a);
+    else return;
+    applyLook(); renderSettings(); save();
+  });
+  S.addEventListener('input', e => {
+    const id = e.target.id, v = +e.target.value;
+    if (id === 's-opacity') cfg.opacity = v / 100;
+    else if (id === 's-size') fontSize = baseSize = v;
+    else if (id === 's-line') lineHeight = v;
+    else return;
+    applyLook(); renderValues(); save();
+  });
+  S.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); if (!$('#s-fonts').hidden) { $('#s-fonts').hidden = true; } else closeSettings(); return; }
+    e.stopPropagation(); // the document handler would run globalKey a second time
+    if (globalKey(e)) e.preventDefault();
+  });
+
   // ------------------------------------------------------------------ keys + chrome
   function globalKey(e) {
     const c = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (!c) return false;
     if (e.shiftKey && k === 't') { openLaunch(); return true; }
+    if (!e.shiftKey && k === ',') { S.hidden ? openSettings() : closeSettings(); return true; }
     if (e.shiftKey && k === 'd') { dup(tabs.get(active)); return true; }
     if (e.shiftKey && k === 'w') { if (tabs.has(active)) closeTab(active); return true; }
     if (k === 'Tab') { cycle(e.shiftKey ? -1 : 1); return true; }
@@ -627,7 +788,7 @@
   $('#bar').addEventListener('dblclick', e => { if (dragZone(e)) post('max'); });
   $('#win').onclick = e => {
     const w = e.target.closest('[data-w]')?.dataset.w;
-    if (w === 'quit') quit(); else if (w === 'mic') dictate(); else if (w) post(w);
+    if (w === 'quit') quit(); else if (w === 'mic') dictate(); else if (w === 'set') S.hidden ? openSettings() : closeSettings(); else if (w) post(w);
   };
   // keep the terminal's focus when the mic key is pressed: voice typing writes to the focused field
   $('[data-w="mic"]').onmousedown = e => e.preventDefault();

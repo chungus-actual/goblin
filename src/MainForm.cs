@@ -64,7 +64,7 @@ namespace Goblin
                 ? want : new Rectangle(wa.X + wa.Width / 2 - 800, wa.Y + wa.Height / 2 - 500, 1600, 1000);
             if (state.Max) WindowState = FormWindowState.Maximized;
             Padding = new Padding(WindowState == FormWindowState.Maximized ? 0 : Edge);
-            web.DefaultBackgroundColor = Bg;
+            web.DefaultBackgroundColor = Glassy ? Color.Transparent : Bg;
             web.Dock = DockStyle.Fill;
             Controls.Add(web);
             statsTimer.Tick += (s, e) => PushStats();
@@ -76,7 +76,31 @@ namespace Goblin
         {
             base.OnHandleCreated(e);
             Native.Dwm(Handle, 0x002F3324); // stroke #24332f as BGR
+            ApplyGlass();
             SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027); // FRAMECHANGED|NOMOVE|NOSIZE|NOZORDER
+        }
+
+        // Opacity below 1: the page paints its surfaces with alpha over a transparent WebView2, and
+        // the window shows the desktop (clear) or a system backdrop (blur / mica) through them.
+        bool Glassy => state.Opacity < 0.995;
+        string glassMode = "";
+        void ApplyGlass()
+        {
+            string mode = Glassy ? state.Backdrop : null;
+            if (mode == glassMode || !IsHandleCreated) return;
+            glassMode = mode;
+            BackColor = mode != null ? Color.Black : Bg; // GDI black = alpha 0 on the glass
+            web.DefaultBackgroundColor = mode != null ? Color.Transparent : Bg;
+            Native.Glass(Handle, mode);
+            Invalidate();
+        }
+
+        // the resize border around the page, tinted like the page instead of a fully clear ring
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (string.IsNullOrEmpty(glassMode)) { base.OnPaintBackground(e); return; }
+            e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            using (var b = new SolidBrush(Color.FromArgb((int)Math.Round(state.Opacity * 255), Bg))) e.Graphics.FillRectangle(b, ClientRectangle);
         }
 
         protected override void WndProc(ref Message m)
@@ -186,7 +210,7 @@ namespace Goblin
                 {
                     core = null;
                     var old = web;
-                    web = new WebView2 { DefaultBackgroundColor = Bg, Dock = DockStyle.Fill };
+                    web = new WebView2 { DefaultBackgroundColor = glassMode != null ? Color.Transparent : Bg, Dock = DockStyle.Fill };
                     Controls.Add(web); Controls.Remove(old);
                     try { old.Dispose(); } catch { }
                     StartWeb();
@@ -239,7 +263,47 @@ namespace Goblin
                 case "progress": Native.Progress(Handle, (int)N(m, "state")); break;
                 case "active": activeId = id; break;
                 case "font": state.FontSize = Math.Max(8, Math.Min(32, (int)N(m, "size"))); break;
+                case "settings": Settings(m); break;
+                case "fonts": Task.Run(() => { var list = Places.MonoFonts(); BeginInvoke((Action)(() => Send(new { type = "fonts", list }))); }); break;
             }
+        }
+
+        // the settings page sends its whole set on each change; anything out of range is ignored
+        void Settings(Dictionary<string, object> m)
+        {
+            double D(string k, double lo, double hi, double cur)
+            {
+                if (!m.TryGetValue(k, out var v) || v == null) return cur;
+                try { double d = Convert.ToDouble(v); return d >= lo && d <= hi ? d : cur; } catch { return cur; }
+            }
+            string Pick(string k, string cur, params string[] ok) => m.TryGetValue(k, out var v) && v is string s && ok.Contains(s) ? s : cur;
+            string Name(object v) => v is string s && s.Trim().Length > 0 && s.Length <= 64 ? s.Trim() : null;
+            string Hex(object v) => v is string s && System.Text.RegularExpressions.Regex.IsMatch(s, "^#[0-9a-fA-F]{6}$") ? s : null;
+
+            state.Opacity = Math.Round(D("opacity", 0.2, 1, state.Opacity), 2);
+            state.Backdrop = Pick("backdrop", state.Backdrop, "clear", "blur", "mica");
+            if (m.ContainsKey("font")) state.Font = Name(m["font"]);
+            state.FontSize = (int)D("fontSize", 8, 32, state.FontSize);
+            state.LineHeight = Math.Round(D("lineHeight", 0.8, 2, state.LineHeight), 2);
+            state.Cursor = Pick("cursor", state.Cursor, "bar", "block", "underline");
+            if (m.TryGetValue("blink", out var bl) && bl is bool b1) state.CursorBlink = b1;
+            if (m.TryGetValue("webgl", out var gl) && gl is bool b2) state.WebGL = b2;
+            state.Scrollback = (int)D("scrollback", 0, 200000, state.Scrollback);
+            if (m.TryGetValue("scheme", out var sc)) state.Scheme = Name(sc) ?? "DECK";
+            if (m.ContainsKey("accent")) state.Accent = Hex(m["accent"]);
+            if (m.TryGetValue("profiles", out var pv) && pv is Dictionary<string, object> pd)
+            {
+                var next = new Dictionary<string, Profile>();
+                foreach (var kv in pd)
+                    if (kv.Value is Dictionary<string, object> p)
+                    {
+                        var pr = new Profile { Scheme = p.TryGetValue("scheme", out var s) ? Name(s) : null, Accent = p.TryGetValue("accent", out var a) ? Hex(a) : null };
+                        if (pr.Scheme != null || pr.Accent != null) next[kv.Key] = pr;
+                    }
+                state.Profiles = next;
+            }
+            state.Save();
+            ApplyGlass();
         }
 
         void SendInit()
@@ -254,6 +318,12 @@ namespace Goblin
                 font = state.Font,
                 lineHeight = state.LineHeight,
                 webgl = state.WebGL && Environment.GetEnvironmentVariable("GOBLIN_NOGL") != "1",
+                look = new
+                {
+                    opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
+                    scheme = state.Scheme, accent = state.Accent, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
+                    profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
+                },
                 lastShell = state.LastShell,
                 home,
                 recent = state.RecentPlaces(),

@@ -16,6 +16,7 @@
   </nav>
   <div id="drag"></div>
   <div id="win">
+    <button data-w="set" aria-label="Settings"><i class="g">&#xEB51;</i></button>
     <button data-w="mic" aria-label="Dictate"><i class="g">&#xF036C;</i></button>
     <button data-w="min" aria-label="Minimize"><i class="g">&#xEABA;</i></button>
     <button data-w="max" aria-label="Maximize"><i class="g">&#xEAB9;</i></button>
@@ -59,6 +60,35 @@
     <div id="launch-keys"><button class="key go" id="go"><i class="g">&#xEA85;</i>LAUNCH</button></div>
   </div>
 </div>
+
+<aside id="settings" class="plate" hidden>
+  <span class="legend">SETTINGS</span>
+  <button class="close" data-set="close" aria-label="Close"><i class="g">&#xEA76;</i></button>
+  <div class="sbody">
+  <div class="grp">
+    <h3>WINDOW</h3>
+    <div class="row"><label>OPACITY</label><input type="range" id="s-opacity" min="20" max="100" step="1"><output id="o-opacity"></output></div>
+    <div class="row"><label>BACKDROP</label><div class="seg" id="s-backdrop"><button class="key" data-v="clear">CLEAR</button><button class="key" data-v="blur">BLUR</button><button class="key" data-v="mica">MICA</button></div></div>
+  </div>
+  <div class="grp">
+    <h3>FONT</h3>
+    <div class="row"><label>FACE</label><button class="pick" id="s-face"><span></span><i class="g">&#xEAB4;</i></button></div>
+    <ol id="s-fonts" hidden></ol>
+    <div class="row"><label>SIZE</label><input type="range" id="s-size" min="8" max="32" step="1"><output id="o-size"></output></div>
+    <div class="row"><label>LINE HEIGHT</label><input type="range" id="s-line" min="0.9" max="1.6" step="0.01"><output id="o-line"></output></div>
+    <div class="row"><label>CURSOR</label><div class="seg" id="s-cursor"><button class="key" data-v="bar">BAR</button><button class="key" data-v="block">BLOCK</button><button class="key" data-v="underline">UNDER</button></div><button class="key tog" id="s-blink">BLINK</button></div>
+  </div>
+  <div class="grp">
+    <h3>PROFILES</h3>
+    <div id="s-profiles"></div>
+  </div>
+  <div class="grp">
+    <h3>RENDER</h3>
+    <div class="row"><label>WEBGL</label><button class="key tog" id="s-webgl">WEBGL</button></div>
+    <div class="row"><label>SCROLLBACK</label><div class="seg" id="s-scroll"><button class="key" data-v="2000">2K</button><button class="key" data-v="10000">10K</button><button class="key" data-v="50000">50K</button><button class="key" data-v="100000">100K</button></div></div>
+  </div>
+  </div>
+</aside>
 
 <div id="toast" hidden></div>
 
