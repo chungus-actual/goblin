@@ -205,6 +205,10 @@
       if (t.status === 'exited') { if (k === 'Enter') restart(t); e.preventDefault(); return false; }
       return true;
     });
+    // the right button is Goblin's (copy / paste), never the app's: ConPTY passes mouse tracking
+    // through, and apps like Claude Code paste on a right-click report, which doubled every paste
+    for (const ev of ['mousedown', 'mouseup', 'mousemove'])
+      t.el.addEventListener(ev, e => { if (e.button === 2 || (e.buttons & 2)) e.stopPropagation(); }, true);
     t.el.addEventListener('contextmenu', e => { e.preventDefault(); term.hasSelection() ? copy(t) : paste(t); });
   }
 
