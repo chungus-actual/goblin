@@ -173,6 +173,7 @@ namespace Goblin
                 case "max": WindowState = IsMaximized() ? FormWindowState.Normal : FormWindowState.Maximized; break;
                 case "min": WindowState = FormWindowState.Minimized; break;
                 case "quit": quitting = true; Close(); break;
+                case "dictate": Activate(); Native.WinH(); break;
                 case "attention": if (ActiveForm != this) Native.Flash(Handle); break;
                 case "progress": Native.Progress(Handle, (int)N(m, "state")); break;
                 case "font": state.FontSize = Math.Max(8, Math.Min(32, (int)N(m, "size"))); break;
@@ -289,7 +290,7 @@ namespace Goblin
                 if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Cwd); t.BranchAt = now; }
                 per[t.Id] = new { cpu, mem, procs, branch = t.Branch, up = (long)(now - t.Pty.Started).TotalMilliseconds };
             }
-            long app = Native.PrivateBytes(Process.GetCurrentProcess().Id);
+            long app = Native.PrivateBytes(SelfPid);
             try { foreach (var p in core.Environment.GetProcessInfos()) app += Native.PrivateBytes(p.ProcessId); } catch { }
             Native.SystemMem(out ulong total, out ulong avail);
             Send(new { type = "stats", cpu = Native.SystemCpu(), memUsed = (long)(total - avail), memTotal = (long)total, app, tabs = per });
@@ -357,6 +358,7 @@ namespace Goblin
             if (shell != null || dir != null) Send(new { type = "launch", shell, dir });
         }
 
+        static readonly int SelfPid = Process.GetCurrentProcess().Id;
         static string S(Dictionary<string, object> m, string k) => m.TryGetValue(k, out var v) ? v as string : null;
         static short N(Dictionary<string, object> m, string k)
         {

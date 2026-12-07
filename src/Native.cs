@@ -92,6 +92,17 @@ namespace Goblin
             catch { }
         }
 
+        // Win+H: Windows voice typing into whatever has keyboard focus (the active terminal)
+        public static void WinH()
+        {
+            var keys = new[] { Key(0x5B, false), Key(0x48, false), Key(0x48, true), Key(0x5B, true) };
+            SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(Input)));
+        }
+        static Input Key(ushort vk, bool up) => new Input { type = 1, ki = new KeybdInput { wVk = vk, dwFlags = (up ? 2u : 0u) | (vk == 0x5B ? 1u : 0u) } };
+        [StructLayout(LayoutKind.Sequential)] struct KeybdInput { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
+        [StructLayout(LayoutKind.Explicit, Size = 40)] struct Input { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KeybdInput ki; }
+        [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, Input[] inputs, int size);
+
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);

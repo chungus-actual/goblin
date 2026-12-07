@@ -63,12 +63,17 @@ namespace Goblin
         // hand-editable file: one key per line is enough
         static string Pretty(string json)
         {
-            var sb = new StringBuilder(); int depth = 0; bool str = false;
+            var sb = new StringBuilder(); int depth = 0; bool str = false, esc = false;
             for (int i = 0; i < json.Length; i++)
             {
                 char c = json[i];
-                if (c == '"' && (i == 0 || json[i - 1] != '\\')) str = !str;
-                if (str) { sb.Append(c); continue; }
+                if (str)
+                {   // "E:\\" ends in an escaped backslash, not an escaped quote: track escapes, don't peek back
+                    sb.Append(c);
+                    if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '"') str = false;
+                    continue;
+                }
+                if (c == '"') { str = true; sb.Append(c); continue; }
                 if (c == '{' || c == '[') { sb.Append(c).Append('\n').Append(' ', ++depth * 2); }
                 else if (c == '}' || c == ']') { sb.Append('\n').Append(' ', --depth * 2).Append(c); }
                 else if (c == ',') { sb.Append(",\n").Append(' ', depth * 2); }

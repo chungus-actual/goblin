@@ -20,7 +20,7 @@
   let order = [], active = 'nav', seq = 0;
   let webgl = true, shells = [], home = '', fontSize = 14, recent = [], ccSet = new Set();
   let places = { recent: [], cc: [], roots: [] }, dirCache = { path: null, ok: false, items: [] };
-  let progressState = -1, quitArmed = 0;
+  let progressState = -1, quitArmed = 0, booted = false, pendingLaunch = null;
   const now = () => performance.now();
   const visible = t => active === t.id && document.hasFocus();
   const leaf = p => { const s = p.replace(/[\\/]+$/, ''); if (s.toLowerCase() === home.toLowerCase()) return '~'; const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i >= 0 && i < s.length - 1 ? s.slice(i + 1) : s; };
@@ -57,7 +57,7 @@
       case 'error': toast(d.msg); if (t && t.status === 'starting') removeTab(t.id); break;
       case 'stats': stats(d); break;
       case 'win': setMax(d.max); break;
-      case 'launch': if (d.shell && d.dir) spawn(d.shell, d.dir, ''); else openLaunch({ shell: d.shell, dir: d.dir }); break;
+      case 'launch': if (booted) doLaunch(d); else pendingLaunch = d; break;
       case 'quit-request': quit(); break;
     }
   });
@@ -392,7 +392,7 @@
     if (raw && pathish(raw) && !L.pristine) {
       const q = expand(raw), cut = q.lastIndexOf('\\') + 1, parent = q.slice(0, cut), frag = q.slice(cut).toLowerCase();
       if (dirCache.path !== parent) { dirCache = { path: parent, ok: false, items: [] }; post('dirs', { path: parent }); }
-      if (!frag && dirCache.ok) list.push(parent.replace(/\\$/, '') || parent);
+      if (!frag && dirCache.ok) list.push(/^[a-zA-Z]:\\$/.test(parent) ? parent : parent.replace(/\\$/, ''));
       list.push(...dirCache.items.filter(n => n.toLowerCase().startsWith(frag)).map(n => parent + n));
       list.push(...dirCache.items.filter(n => frag && !n.toLowerCase().startsWith(frag) && n.toLowerCase().includes(frag)).map(n => parent + n));
     } else {
@@ -465,8 +465,16 @@
   $('#bar').addEventListener('dblclick', e => { if (dragZone(e)) post('max'); });
   $('#win').onclick = e => {
     const w = e.target.closest('[data-w]')?.dataset.w;
-    if (w === 'quit') quit(); else if (w) post(w);
+    if (w === 'quit') quit(); else if (w === 'mic') dictate(); else if (w) post(w);
   };
+  // keep the terminal's focus when the mic key is pressed: voice typing writes to the focused field
+  $('[data-w="mic"]').onmousedown = e => e.preventDefault();
+  function dictate() {
+    let t = tabs.get(active);
+    if (!t) { t = tabs.get(order[order.length - 1]); if (!t) return openLaunch(); select(t.id); }
+    t.term.focus();
+    setTimeout(() => post('dictate'), 60);
+  }
   function setMax(on) { $('[data-w="max"] .g').textContent = cp(on ? 0xEABB : 0xEAB9); }
   function quit() {
     const live = [...tabs.values()].filter(t => t.live).length, key = $('[data-w="quit"]');
@@ -479,8 +487,10 @@
   async function boot() {
     try { await Promise.all(['400 14px JBM', '700 14px JBM', '14px Sym', '600 12px Barlow', '700 12px Barlow'].map(f => document.fonts.load(f))); } catch { }
     select('nav');
-    openLaunch();
+    booted = true;
+    if (pendingLaunch) { doLaunch(pendingLaunch); pendingLaunch = null; } else openLaunch();
   }
+  function doLaunch(d) { if (d.shell && d.dir) spawn(d.shell, d.dir, ''); else openLaunch({ shell: d.shell, dir: d.dir }); }
   document.body.classList.add('at-nav');
   post('ready');
 })();

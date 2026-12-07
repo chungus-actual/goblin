@@ -39,7 +39,9 @@ namespace Goblin
                 {
                     c.Connect(1500);
                     Native.AllowSetForegroundWindow(-1);
-                    var b = Encoding.UTF8.GetBytes(string.Join("\n", args) + "\n");
+                    // relative dirs resolve here, not against the running window's cwd
+                    var full = Array.ConvertAll(args, a => Directory.Exists(a) ? Path.GetFullPath(a) : a);
+                    var b = Encoding.UTF8.GetBytes(string.Join("\n", full) + "\n");
                     c.Write(b, 0, b.Length);
                 }
                 return true;
