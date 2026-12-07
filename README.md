@@ -9,7 +9,7 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | Shells | Claude Code, PowerShell 7, Windows PowerShell, cmd, each WSL distro, Git Bash (detected at start) |
 | Per tab | own ConPTY + job object (tree kill on close, CPU / memory / process accounting) |
 | State | `%LOCALAPPDATA%\Goblin\state.json` |
-| Install | `.\install.ps1` (`-ContextMenu` adds "Goblin here" to folders) |
+| Install | `.\install.ps1` (`-ContextMenu` adds "Goblin here" to folders); never stops a running Goblin, the new build loads on next launch |
 | Launch | `Goblin.exe [dir]`, `Goblin.exe -s <shell> <dir>`; a second launch hands off to the running window |
 | Debug | `GOBLIN_CDP_PORT=9333` (DevTools protocol), `GOBLIN_DEVTOOLS=1`, `GOBLIN_PROFILE=test` (separate window, state, webview profile) |
 
