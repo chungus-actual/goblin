@@ -16,12 +16,15 @@ namespace Goblin
         public int FontSize { get; set; } = 14;
         public string LastShell { get; set; } = "cc";
         public List<string> Recent { get; set; } = new List<string>();
+        public Dictionary<string, long> Used { get; set; } = new Dictionary<string, long>();
         public List<RootDir> Roots { get; set; } = new List<RootDir>();
         public string Claude { get; set; }
         public string Font { get; set; }
         public bool WebGL { get; set; } = true;
 
-        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Goblin");
+        // GOBLIN_PROFILE=x gives a separate window, state and webview profile (testing beside the daily one)
+        public static readonly string Suffix = Environment.GetEnvironmentVariable("GOBLIN_PROFILE") is string pr && pr.Length > 0 ? "-" + pr : "";
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Goblin" + Suffix);
         static string FilePath => Path.Combine(Dir, "state.json");
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
@@ -49,7 +52,13 @@ namespace Goblin
             Recent.RemoveAll(d => string.Equals(d, dir, StringComparison.OrdinalIgnoreCase));
             Recent.Insert(0, dir);
             if (Recent.Count > 30) Recent.RemoveRange(30, Recent.Count - 30);
+            Used[dir.ToLowerInvariant()] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
+            foreach (var k in Used.Keys.Where(k => !Recent.Any(r => r.ToLowerInvariant() == k)).ToList()) Used.Remove(k);
         }
+
+        // launched folders, newest first, with when
+        public List<object> RecentPlaces() => Recent.Where(Directory.Exists)
+            .Select(p => (object)new Dictionary<string, object> { ["p"] = p, ["t"] = Used.TryGetValue(p.ToLowerInvariant(), out var t) ? t : 0L }).ToList();
 
         // hand-editable file: one key per line is enough
         static string Pretty(string json)

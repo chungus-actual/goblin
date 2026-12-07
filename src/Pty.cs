@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace Goblin
@@ -112,20 +113,26 @@ namespace Goblin
         public void Write(string text) { if (disposed == 0 && !writes.IsAddingCompleted) writes.TryAdd(text); }
         public void Resize(short cols, short rows) { if (disposed == 0 && !writes.IsAddingCompleted && cols > 0 && rows > 0) writes.TryAdd(new Coord(cols, rows)); }
 
-        public void Dispose()
+        public void Dispose() => Close(0);
+
+        // Close the console first so the tree gets CTRL_CLOSE and can exit on its own; the job
+        // (KILL_ON_JOB_CLOSE) takes whatever is still alive after graceMs.
+        public Task Close(int graceMs)
         {
-            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return Task.FromResult(0);
             writes.CompleteAdding();
-            job?.Dispose(); job = null; // KILL_ON_JOB_CLOSE ends the whole tree
             var proc = process; process = IntPtr.Zero;
+            var j = job; job = null;
             // ClosePseudoConsole can block until output drains: never on the UI thread.
-            ThreadPool.QueueUserWorkItem(_ =>
+            return Task.Run(() =>
             {
                 lock (gate)
                 {
                     try { input?.Dispose(); } catch { }
                     if (console != IntPtr.Zero) { ClosePseudoConsole(console); console = IntPtr.Zero; }
                 }
+                if (proc != IntPtr.Zero && graceMs > 0) WaitForSingleObject(proc, (uint)graceMs);
+                j?.Dispose();
                 try { output?.Dispose(); } catch { }
                 if (proc != IntPtr.Zero) CloseHandle(proc);
             });

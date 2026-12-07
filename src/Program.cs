@@ -13,7 +13,7 @@ namespace Goblin
         [STAThread]
         static void Main(string[] args)
         {
-            using (var mutex = new Mutex(true, @"Local\Goblin.Single", out bool first))
+            using (var mutex = new Mutex(true, @"Local\Goblin.Single" + State.Suffix, out bool first))
             {
                 if (!first && Forward(args)) return;
 

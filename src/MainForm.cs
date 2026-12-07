@@ -24,7 +24,7 @@ namespace Goblin
 
     sealed class MainForm : Form
     {
-        public const string PipeName = "goblin.open";
+        public static readonly string PipeName = "goblin.open" + State.Suffix;
         static readonly Color Bg = Color.FromArgb(0x04, 0x07, 0x0a);
         const int Edge = 5;
 
@@ -192,7 +192,7 @@ namespace Goblin
                 webgl = state.WebGL && Environment.GetEnvironmentVariable("GOBLIN_NOGL") != "1",
                 lastShell = state.LastShell,
                 home,
-                recent = state.Recent.Where(Directory.Exists).ToList(),
+                recent = state.RecentPlaces(),
                 max = IsMaximized(),
             });
             HandleArgs(launchArgs); launchArgs = null;
@@ -200,13 +200,12 @@ namespace Goblin
 
         void SendPlaces()
         {
-            var roots = state.Roots; var recent = state.Recent.ToList();
+            var roots = state.Roots; var recent = state.RecentPlaces();
             Task.Run(() =>
             {
                 var cc = Places.ClaudeProjects();
                 var rf = Places.RootFolders(roots);
-                var live = recent.Where(Directory.Exists).ToList();
-                BeginInvoke((Action)(() => Send(new { type = "places", recent = live, cc, roots = rf })));
+                BeginInvoke((Action)(() => Send(new { type = "places", recent, cc, roots = rf })));
             });
         }
 
@@ -244,7 +243,7 @@ namespace Goblin
             catch (Exception ex) { Send(new { type = "error", id, msg = ex.Message }); }
         }
 
-        void Kill(Tab tab) { var p = tab.Pty; tab.Pty = null; p?.Dispose(); }
+        Task Kill(Tab tab) { var p = tab.Pty; tab.Pty = null; return p?.Close(2000) ?? Task.FromResult(0); }
 
         void Queue(string id, string data)
         {
@@ -308,7 +307,8 @@ namespace Goblin
             var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             state.Bounds = new[] { r.X, r.Y, r.Width, r.Height };
             state.Save();
-            foreach (var t in tabs.Values) Kill(t);
+            Hide();
+            Task.WaitAll(tabs.Values.Select(Kill).ToArray(), 2500);
             base.OnFormClosing(e);
         }
 

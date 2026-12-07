@@ -10,12 +10,20 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_NOLOGO = '1'
 if ($LASTEXITCODE) { throw 'build failed' }
 
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Goblin'
-Get-Process Goblin -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | Stop-Process -Force
 New-Item -ItemType Directory -Force $dest | Out-Null
+# Never stop a running Goblin (it may host the session doing the install): files in use are
+# renamed aside, which Windows allows, and the new build loads on the next launch.
+Get-ChildItem $dest -Filter '*.old-*' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+function Set-Fresh($src, $dst) {
+  if (Test-Path $dst) {
+    try { Remove-Item $dst -Recurse -Force -ErrorAction Stop }
+    catch { Rename-Item $dst ("{0}.old-{1}" -f (Split-Path $dst -Leaf), [DateTime]::Now.Ticks) }
+  }
+  Copy-Item $src $dst -Recurse
+}
 $keep = 'Goblin.exe', 'Goblin.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'
-foreach ($f in $keep) { Copy-Item "$root\bin\$f" $dest -Force }
-if (Test-Path "$dest\web") { Remove-Item "$dest\web" -Recurse -Force }
-Copy-Item "$root\bin\web" "$dest\web" -Recurse
+foreach ($f in $keep) { Set-Fresh "$root\bin\$f" "$dest\$f" }
+Set-Fresh "$root\bin\web" "$dest\web"
 
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Goblin.lnk'
 $sh = New-Object -ComObject WScript.Shell
@@ -30,4 +38,5 @@ if ($ContextMenu) {
     Set-ItemProperty "HKCU:\Software\Classes\$k\command" -Name '(default)' -Value "`"$dest\Goblin.exe`" `"$arg`""
   }
 }
-"installed $dest ({0:N1} MB)" -f ((Get-ChildItem $dest -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+$running = @(Get-Process Goblin -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" }).Count
+"installed $dest" + $(if ($running) { " (running copy keeps the old build until relaunch)" } else { "" })

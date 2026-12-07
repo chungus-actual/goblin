@@ -50,7 +50,7 @@
         shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = d.fontSize || 14; recent = d.recent || [];
         L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
         setMax(d.max); boot(); break;
-      case 'places': places = d; ccSet = new Set(d.cc.map(x => x.p.toLowerCase())); if (!$('#launch').hidden) renderPlaces(); break;
+      case 'places': places = d; ccSet = new Set(d.cc.map(x => x.p.toLowerCase())); if (!$('#launch').hidden) { if (L.pristine && !L.preset && timed()[0]) { $('#dir').value = timed()[0].p; $('#dir').select(); } renderPlaces(); } break;
       case 'dirs': dirCache = d; if (!$('#launch').hidden) renderPlaces(); break;
       case 'started': if (t) { t.status = 'running'; t.pid = d.pid; t.branch = d.branch; t.cmd = d.cmd; t.started = Date.now(); t.code = null; paint(t); } break;
       case 'exit': if (t) { t.status = 'exited'; t.code = d.code; t.live = false; if (!visible(t)) t.attn = true; paint(t); } break;
@@ -343,7 +343,8 @@
     if (preset.shell && shells.some(s => s.Id === preset.shell)) L.shell = preset.shell;
     $('#launch').hidden = false;
     const dir = $('#dir');
-    dir.value = preset.dir || recent[0] || home;
+    L.preset = !!preset.dir;
+    dir.value = preset.dir || timed()[0]?.p || home;
     $('#args').value = ''; L.flag = ''; L.pristine = true;
     post('places');
     renderShells(); onDir();
@@ -375,6 +376,16 @@
     let i = 0; for (const ch of p) { if (ch === q[i]) i++; if (i === q.length) return 10 - p.length / 50; }
     return -1;
   }
+  // every folder with a last-used time (Goblin launches + Claude Code transcripts), newest first
+  function timed() {
+    const m = new Map();
+    for (const x of [...recent, ...places.recent, ...places.cc]) {
+      if (!x?.p) continue;
+      const k = x.p.toLowerCase(), o = m.get(k);
+      if (!o || (x.t || 0) > o.t) m.set(k, { p: x.p, t: x.t || 0 });
+    }
+    return [...m.values()].sort((a, b) => b.t - a.t);
+  }
   function renderPlaces() {
     const raw = $('#dir').value.trim();
     let list = [];
@@ -387,12 +398,12 @@
     } else {
       const seen = new Set(), all = [];
       const add = p => { const k = p.toLowerCase(); if (!seen.has(k)) { seen.add(k); all.push(p); } };
-      if (L.pristine && raw) add(expand(raw));
-      [...places.recent, ...recent].forEach(add); places.cc.forEach(x => add(x.p)); places.roots.forEach(add);
+      if (L.pristine && L.preset && raw) add(expand(raw));
+      timed().forEach(x => add(x.p)); places.roots.forEach(add);
       if (!raw || L.pristine) list = all.slice(0, 200);
       else { const q = raw.toLowerCase(); list = all.map(p => [p, score(p, q)]).filter(x => x[1] >= 0).sort((a, b) => b[1] - a[1]).slice(0, 100).map(x => x[0]); }
     }
-    const ccT = new Map(places.cc.map(x => [x.p.toLowerCase(), x.t]));
+    const ccT = new Map(timed().filter(x => x.t).map(x => [x.p.toLowerCase(), x.t]));
     L.list = list; L.sel = Math.min(L.sel, Math.max(0, list.length - 1));
     $('#places').innerHTML = list.map((p, i) => {
       const t = ccT.get(p.toLowerCase());

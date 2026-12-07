@@ -11,7 +11,7 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | State | `%LOCALAPPDATA%\Goblin\state.json` |
 | Install | `.\install.ps1` (`-ContextMenu` adds "Goblin here" to folders) |
 | Launch | `Goblin.exe [dir]`, `Goblin.exe -s <shell> <dir>`; a second launch hands off to the running window |
-| Debug | `GOBLIN_CDP_PORT=9333` (DevTools protocol), `GOBLIN_DEVTOOLS=1` |
+| Debug | `GOBLIN_CDP_PORT=9333` (DevTools protocol), `GOBLIN_DEVTOOLS=1`, `GOBLIN_PROFILE=test` (separate window, state, webview profile) |
 
 ## Keys
 
