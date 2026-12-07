@@ -12,10 +12,12 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 | Tab names | Claude Code tabs take Claude's title, other tabs the current folder; duplicates numbered |
 | History | last 12 closed tabs (and tabs open at quit): shell, folder, args; launcher row, one click reopens; nothing reopens by itself |
 | Claude usage | NAV readout from Claude Code's own cache (`cachedUsageUtilization` in `~\.claude.json`): 5H / WK / per-model %, time to reset; dims when 6 h stale; never fetched |
+| Recovery | shells run in the host: if the page or WebView2 dies, the page is rebuilt with every tab and its last ~768K chars of output; logged to `goblin.log` |
+| Resize | while dragging: refit every 90 ms, PTY resized on pause (300 ms) or release |
 | State | `%LOCALAPPDATA%\Goblin\state.json` |
 | Install | `.\install.ps1` (`-ContextMenu` adds "Goblin here" to folders); never stops a running Goblin, the new build loads on next launch |
 | Launch | `Goblin.exe [dir]`, `Goblin.exe -s <shell> <dir>`; a second launch hands off to the running window |
-| Debug | `GOBLIN_CDP_PORT=9333` (DevTools protocol), `GOBLIN_DEVTOOLS=1`, `GOBLIN_PROFILE=test` (separate window, state, webview profile) |
+| Debug | `GOBLIN_CDP_PORT=9333` (DevTools protocol), `GOBLIN_DEVTOOLS=1`, `GOBLIN_PROFILE=test` (separate window, state, webview profile), `GOBLIN_NOGL=1`, `GOBLIN_WV_FLAGS` (replace WebView2 flags); page handle `window.goblin` |
 
 ## Keys
 

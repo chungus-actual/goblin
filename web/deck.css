@@ -75,7 +75,9 @@ body:not(.at-nav) #nav { display: none; }
 #terms { position: relative; min-height: 0; margin: 6px 4px 0 12px; }
 .term { position: absolute; inset: 0; display: none; isolation: isolate; }
 .term.on { display: block; }
-.xterm { height: 100%; }
+/* the body's letter-spacing must not reach xterm: its DOM renderer measures glyphs with it, then
+   compensates with negative spacing the rows don't need (7.4 px pitch on an 8.4 px mouse grid) */
+.xterm { height: 100%; letter-spacing: normal; font-weight: 400; }
 .xterm .xterm-viewport { background: transparent !important; }
 ::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
 ::-webkit-scrollbar-button { display: none; }

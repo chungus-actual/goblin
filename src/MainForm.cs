@@ -24,6 +24,9 @@ namespace Goblin
         public long LastCpu; public DateTime LastCpuAt; public string Branch; public DateTime BranchAt;
         public object Gen;     // identity of the live PTY: output/exit from an older one is dropped
         public long Inflight;  // chars posted to the page and not yet written by xterm
+        public readonly StringBuilder Ring = new StringBuilder(); // recent output, replayed if the page is rebuilt
+        public int? ExitCode;
+        public int Order => int.TryParse(Id.Substring(1), out var n) ? n : 0;
     }
 
     sealed class MainForm : Form
@@ -32,7 +35,7 @@ namespace Goblin
         static readonly Color Bg = Color.FromArgb(0x04, 0x07, 0x0a);
         const int Edge = 5;
 
-        readonly WebView2 web = new WebView2();
+        WebView2 web = new WebView2();
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         readonly State state = State.Load();
         readonly Dictionary<string, Tab> tabs = new Dictionary<string, Tab>();
@@ -41,6 +44,7 @@ namespace Goblin
         readonly System.Windows.Forms.Timer statsTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         List<Shell> shells = new List<Shell>();
         bool flushQueued, pageReady, quitting;
+        string activeId; // the page's selected tab, so a rebuilt page reopens on it
         string[] launchArgs;
         CoreWebView2 core;
 
@@ -89,6 +93,7 @@ namespace Goblin
                 }
                 m.Result = IntPtr.Zero; return;
             }
+            if (m.Msg == 0x0231 || m.Msg == 0x0232) { if (pageReady) Send(new { type = "sizing", on = m.Msg == 0x0231 }); } // WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE
             if (m.Msg == WM_NCACTIVATE) { m.LParam = new IntPtr(-1); base.WndProc(ref m); return; }
             if (m.Msg == WM_NCHITTEST && !IsMaximized())
             {
@@ -116,12 +121,21 @@ namespace Goblin
         }
 
         // ---------------------------------------------------------------- webview
-        protected override async void OnLoad(EventArgs e)
+        protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+            StartWeb();
+        }
+
+        // No --in-process-gpu: with the GPU inside the browser process, live resizing lost the WebGL
+        // context within a few drags (and a GPU fault could take the page down). A separate GPU
+        // process costs no measurable memory.
+        async void StartWeb()
+        {
             try
             {
-                string flags = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --disable-background-networking --in-process-gpu --renderer-process-limit=1 --disable-extensions --disable-component-update";
+                string flags = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --disable-background-networking --renderer-process-limit=1 --disable-extensions --disable-component-update";
+                flags = Environment.GetEnvironmentVariable("GOBLIN_WV_FLAGS") ?? flags; // testing
                 string port = Environment.GetEnvironmentVariable("GOBLIN_CDP_PORT");
                 if (int.TryParse(port, out int p) && p > 1024) flags += " --remote-debugging-port=" + p + " --remote-allow-origins=*";
                 var opts = new CoreWebView2EnvironmentOptions(flags);
@@ -130,6 +144,7 @@ namespace Goblin
             }
             catch (Exception ex)
             {
+                if (tabs.Count > 0) { Log("webview restart failed: " + ex.Message); return; }
                 MessageBox.Show("WebView2 failed to start.\n\n" + ex.Message, "Goblin", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close(); return;
             }
@@ -149,7 +164,39 @@ namespace Goblin
             core.NewWindowRequested += (o, a) => { a.Handled = true; OpenUrl(a.Uri); };
             core.NavigationStarting += (o, a) => { if (!a.Uri.StartsWith("https://goblin.example/")) { a.Cancel = true; OpenUrl(a.Uri); } };
             core.WebMessageReceived += OnMessage;
+            core.ProcessFailed += OnProcessFailed;
             core.Navigate("https://goblin.example/index.html");
+        }
+
+        // The shells live here, not in the page: if the page or the whole WebView2 dies, bring up a
+        // fresh one and the page rebuilds every tab from SendInit + the output replay.
+        void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs a)
+        {
+            Log(string.Format("process failed: kind={0} reason={1} exit={2} proc={3}", a.ProcessFailedKind, a.Reason, a.ExitCode, a.ProcessDescription));
+            if (quitting) return;
+            if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+            {
+                pageReady = false;
+                BeginInvoke((Action)(() => { try { core?.Reload(); } catch (Exception ex) { Log("reload failed: " + ex.Message); } }));
+            }
+            else if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                pageReady = false;
+                BeginInvoke((Action)(() =>
+                {
+                    core = null;
+                    var old = web;
+                    web = new WebView2 { DefaultBackgroundColor = Bg, Dock = DockStyle.Fill };
+                    Controls.Add(web); Controls.Remove(old);
+                    try { old.Dispose(); } catch { }
+                    StartWeb();
+                }));
+            }
+        }
+
+        static void Log(string line)
+        {
+            try { File.AppendAllText(Path.Combine(State.Dir, "goblin.log"), DateTime.Now.ToString("u") + " " + line + "\r\n"); } catch { }
         }
 
         void Send(object o) { if (core != null) core.PostWebMessageAsJson(json.Serialize(o)); }
@@ -190,6 +237,7 @@ namespace Goblin
                 case "dictate": Activate(); Native.WinH(); break;
                 case "attention": if (ActiveForm != this) Native.Flash(Handle); break;
                 case "progress": Native.Progress(Handle, (int)N(m, "state")); break;
+                case "active": activeId = id; break;
                 case "font": state.FontSize = Math.Max(8, Math.Min(32, (int)N(m, "size"))); break;
             }
         }
@@ -210,7 +258,14 @@ namespace Goblin
                 recent = state.RecentPlaces(),
                 history = state.History,
                 max = IsMaximized(),
+                active = activeId,
+                tabs = tabs.Values.OrderBy(t => t.Order).Select(t => new
+                {
+                    id = t.Id, shell = t.Shell?.Id, cwd = t.Cwd, extra = t.Extra ?? "", here = t.Here, branch = t.Branch,
+                    pid = t.Pty?.Pid ?? 0, code = t.ExitCode, running = t.Pty != null,
+                }).ToList(),
             });
+            Replay();
             var args = launchArgs; launchArgs = null;
             HandleArgs(args);
             lastUsage = DateTime.MinValue; PushUsage();
@@ -288,7 +343,7 @@ namespace Goblin
             try { cwd = Path.GetFullPath(Environment.ExpandEnvironmentVariables(cwd)); } catch { }
             if (!Directory.Exists(cwd)) { Send(new { type = "error", id, msg = "no such folder: " + cwd }); return; }
             if (!tabs.TryGetValue(id, out var tab)) tabs[id] = tab = new Tab { Id = id };
-            tab.Shell = shell; tab.Cwd = cwd; tab.Extra = extra; tab.Here = null;
+            tab.Shell = shell; tab.Cwd = cwd; tab.Extra = extra; tab.Here = null; tab.ExitCode = null; tab.Ring.Clear();
             var gen = new object();
             tab.Gen = gen; Interlocked.Exchange(ref tab.Inflight, 0);
             lock (outLock) pending.Remove(id);
@@ -299,7 +354,7 @@ namespace Goblin
                     code => BeginInvoke((Action)(() =>
                     {
                         if (tab.Gen != gen) return;
-                        Flush(); Send(new { type = "exit", id, code });
+                        Flush(); tab.ExitCode = code; Send(new { type = "exit", id, code });
                         tab.Gen = null; var p = tab.Pty; tab.Pty = null; p?.Dispose();
                     })));
                 tab.Pty = pty; tab.LastCpu = 0; tab.LastCpuAt = DateTime.UtcNow;
@@ -339,12 +394,38 @@ namespace Goblin
                 batch = pending.Where(p => p.Value.Length > 0).Select(p => new KeyValuePair<string, string>(p.Key, p.Value.ToString())).ToList();
                 foreach (var p in pending.Values) p.Clear();
             }
-            if (core == null) return;
             foreach (var p in batch)
             {
                 if (!tabs.TryGetValue(p.Key, out var t)) continue;
-                Interlocked.Add(ref t.Inflight, p.Value.Length);
-                core.PostWebMessageAsString("\u0001" + p.Key + "\u0001" + p.Value.Replace('\0', ' '));
+                var data = p.Value.Replace('\0', ' ');
+                Keep(t, data);
+                if (!pageReady || core == null) continue; // the ring replays it once the page is back
+                Interlocked.Add(ref t.Inflight, data.Length);
+                core.PostWebMessageAsString("\u0001" + p.Key + "\u0001" + data);
+            }
+        }
+
+        const int RingCap = 1 << 20, RingKeep = 768 << 10; // chars
+        static void Keep(Tab t, string data)
+        {
+            var r = t.Ring; r.Append(data);
+            if (r.Length <= RingCap) return;
+            int cut = r.Length - RingKeep, nl = cut;
+            while (nl < r.Length && r[nl] != '\n') nl++; // start the kept tail on a line boundary
+            r.Remove(0, nl < r.Length ? nl + 1 : cut);
+        }
+
+        // after a page rebuild: every tab's recent output (the page then nudges the size so
+        // full-screen apps like Claude Code repaint)
+        void Replay()
+        {
+            foreach (var t in tabs.Values.OrderBy(x => x.Order))
+            {
+                Interlocked.Exchange(ref t.Inflight, 0);
+                if (t.Ring.Length == 0) continue;
+                var data = t.Ring.ToString();
+                Interlocked.Add(ref t.Inflight, data.Length);
+                core.PostWebMessageAsString("\u0001" + t.Id + "\u0001" + data);
             }
         }
 

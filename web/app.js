@@ -21,6 +21,8 @@
   let webgl = true, shells = [], home = '', fontSize = 14, recent = [], ccSet = new Set();
   let places = { recent: [], cc: [], roots: [] }, dirCache = { path: null, ok: false, items: [] };
   let progressState = -1, quitArmed = 0, booted = false, pendingLaunch = null, history = [], lastTab = null;
+  let restoring = null, restoreActive = null, sizing = false;
+  const early = new Map();
   // the page tells the host how much output xterm has actually written (flow control)
   function ack(t, n) {
     t.ackN = (t.ackN || 0) + n;
@@ -48,9 +50,10 @@
     const d = ev.data;
     if (typeof d === 'string') {
       if (d.charCodeAt(0) !== 1) return;
-      const j = d.indexOf('\u0001', 1), t = tabs.get(d.slice(1, j));
-      if (!t) return;
+      const j = d.indexOf('\u0001', 1), id = d.slice(1, j), t = tabs.get(id);
       const data = d.slice(j + 1), len = data.length;
+      // a rebuilt page gets each tab's replay before boot() has made the terminals
+      if (!t) { if (restoring?.has(id)) early.set(id, (early.get(id) || '') + data); return; }
       t.term.write(data, () => ack(t, len)); t.tickBytes += len; t.lastOut = now();
       return;
     }
@@ -59,7 +62,9 @@
       case 'init':
         shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = d.fontSize || 14; recent = d.recent || []; history = d.history || [];
         L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
+        if (d.tabs?.length) { restoring = new Map(d.tabs.map(x => [x.id, x])); restoreActive = d.active; }
         setMax(d.max); boot(); break;
+      case 'sizing': sizing = d.on; if (!sizing) { fitNow(); for (const x of tabs.values()) if (x.sizeDue) sizeNow(x); } break;
       case 'places': places = d; ccSet = new Set(d.cc.map(x => x.p.toLowerCase())); if (!$('#launch').hidden) { if (L.pristine && !L.preset && timed()[0]) { $('#dir').value = timed()[0].p; $('#dir').select(); } renderPlaces(); } break;
       case 'dirs': dirCache = d; if (!$('#launch').hidden) renderPlaces(); break;
       case 'started': if (t) { t.status = 'running'; t.pid = d.pid; t.branch = d.branch; t.cmd = d.cmd; t.started = Date.now(); t.code = null; paint(t); } break;
@@ -78,7 +83,12 @@
   function spawn(shellId, cwd, extra) {
     const shell = shells.find(s => s.Id === shellId);
     if (!shell) return toast('no shell ' + shellId);
-    const id = 't' + (++seq);
+    const t = newTab('t' + (++seq), shell, cwd, extra);
+    post('spawn', { id: t.id, shell: shellId, cwd, extra: t.extra, cols: t.term.cols, rows: t.term.rows });
+    return t;
+  }
+
+  function newTab(id, shell, cwd, extra) {
     const t = { id, shell, cwd, extra: extra || '', status: 'starting', label: leaf(cwd), title: '', code: null, pid: 0, branch: '',
       tickBytes: 0, secBytes: 0, hist: 0, perSec: new Array(60).fill(0), lastOut: 0, lastIn: 0, live: false, liveSince: 0, attn: false, armUntil: 0, stats: null };
     t.el = document.createElement('div'); t.el.className = 'term'; $('#terms').append(t.el);
@@ -86,8 +96,34 @@
     makeTabEl(t); relabel();
     select(id);
     makeTerm(t);
-    post('spawn', { id, shell: shellId, cwd, extra: t.extra, cols: t.term.cols, rows: t.term.rows });
     return t;
+  }
+
+  // the page was rebuilt (renderer or WebView2 died): the shells kept running in the host, so
+  // remake each tab, write its replayed output, and nudge the size so full-screen apps repaint
+  function restore(r) {
+    const shell = shells.find(s => s.Id === r.shell);
+    if (!shell) { post('close', { id: r.id }); return; }
+    seq = Math.max(seq, +r.id.slice(1) || 0);
+    const t = newTab(r.id, shell, r.cwd, r.extra);
+    Object.assign(t, { status: r.running ? 'running' : 'exited', code: r.code ?? null, pid: r.pid, branch: r.branch || '', started: Date.now() });
+    if (r.here) { t.here = r.here; relabel(); }
+    const data = early.get(r.id); early.delete(r.id);
+    if (data) t.term.write(data, () => ack(t, data.length));
+    if (t.status === 'running') { const { cols, rows } = t.term; post('resize', { id: t.id, cols: Math.max(20, cols - 1), rows }); post('resize', { id: t.id, cols, rows }); }
+    paint(t);
+  }
+
+  // PTY size follows xterm, but not on every step of a drag-resize: each ConPTY resize makes
+  // full-screen apps repaint everything. While sizing, send it once the drag pauses or ends.
+  function sendSize(t) {
+    clearTimeout(t.sizeTimer);
+    if (sizing) { t.sizeDue = true; t.sizeTimer = setTimeout(() => sizeNow(t), 300); return; }
+    sizeNow(t);
+  }
+  function sizeNow(t) {
+    clearTimeout(t.sizeTimer); t.sizeDue = false;
+    if (t.status === 'running' && tabs.has(t.id)) post('resize', { id: t.id, cols: t.term.cols, rows: t.term.rows });
   }
 
   function makeTerm(t) {
@@ -118,7 +154,7 @@
     });
     term.onData(data => { if (t.status !== 'running') return; t.lastIn = now(); post('input', { id: t.id, data }); });
     term.onBinary(data => { if (t.status === 'running') post('input', { id: t.id, data }); });
-    term.onResize(({ cols, rows }) => { if (t.status === 'running') post('resize', { id: t.id, cols, rows }); });
+    term.onResize(() => sendSize(t));
     term.onTitleChange(s => { t.title = cleanTitle(s); relabel(); });
     term.onBell(() => { if (!visible(t)) { markReady(t); post('attention'); paint(t); } });
     term.attachCustomKeyEventHandler(e => {
@@ -141,11 +177,17 @@
 
   // WebGL only on the visible tab: hidden tabs are display:none (xterm pauses them) and
   // hold no GL context, so there is no per-tab GPU cost and no Chromium context cap.
+  // The renderer sets the cell width (WebGL 8 px, DOM 8.4 px at 14 px), so every attach or loss
+  // must be followed by a fit, or cols stop matching the drawn grid.
   function attachGL(t) {
     if (!webgl || t.gl || !t.term) return;
     try {
       const gl = new WebglAddon.WebglAddon();
-      gl.onContextLoss(() => { gl.dispose(); if (t.gl === gl) t.gl = null; });
+      gl.onContextLoss(() => {
+        gl.dispose(); if (t.gl === gl) t.gl = null;
+        if (active === t.id) fitAll();
+        setTimeout(() => { if (active === t.id && !t.gl) { attachGL(t); fitAll(); } }, 2000);
+      });
       t.term.loadAddon(gl); t.gl = gl;
     } catch { t.gl = null; }
   }
@@ -202,14 +244,14 @@
     if (id !== 'nav' && !tabs.has(id)) id = 'nav';
     const prev = tabs.get(active);
     if (prev && prev.id !== id) { detachGL(prev); lastTab = prev.id; }
-    active = id;
+    active = id; post('active', { id });
     document.body.classList.toggle('at-nav', id === 'nav');
     $('#nav-tab').classList.toggle('on', id === 'nav');
     for (const t of tabs.values()) { t.el.classList.toggle('on', t.id === id); }
     const t = tabs.get(id);
     if (t) {
       t.attn = false;
-      if (t.term) { try { t.fit.fit(); } catch { } attachGL(t); }
+      if (t.term) { attachGL(t); try { t.fit.fit(); } catch { } }
       t.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       requestAnimationFrame(() => { if (active === id && $('#launch').hidden) t.term?.focus(); });
     }
@@ -249,11 +291,14 @@
 
   const dup = t => t && spawn(t.shell.Id, where(t), t.extra.replace(/--(continue|resume)\b/g, '').trim());
 
-  // only the visible tab is sized; hidden ones resize (and their TUI redraws) when shown
-  let fitFrame;
+  // only the visible tab is sized; hidden ones resize (and their TUI redraws) when shown.
+  // During a drag-resize, refit at most every 90 ms: each fit reallocates the WebGL canvas.
+  let fitFrame, fitTimer = 0;
+  function fitNow() { const t = tabs.get(active); if (t?.term) try { t.fit.fit(); } catch { } }
   function fitAll() {
+    if (sizing) { if (!fitTimer) fitTimer = setTimeout(() => { fitTimer = 0; fitNow(); }, 90); return; }
     cancelAnimationFrame(fitFrame);
-    fitFrame = requestAnimationFrame(() => { const t = tabs.get(active); if (t?.term) try { t.fit.fit(); } catch { } });
+    fitFrame = requestAnimationFrame(fitNow);
   }
   new ResizeObserver(() => { fitAll(); if (active === 'nav') layoutCards(); }).observe($('#view'));
 
@@ -604,10 +649,17 @@
   async function boot() {
     try { await Promise.all(['400 14px JBM', '700 14px JBM', '14px Sym', '600 12px Barlow', '700 12px Barlow'].map(f => document.fonts.load(f))); } catch { }
     select('nav');
+    if (restoring) {
+      for (const r of restoring.values()) restore(r);
+      restoring = null; early.clear();
+      select(tabs.has(restoreActive) ? restoreActive : 'nav');
+    }
     booted = true;
-    if (pendingLaunch) { doLaunch(pendingLaunch); pendingLaunch = null; } else openLaunch();
+    if (pendingLaunch) { doLaunch(pendingLaunch); pendingLaunch = null; } else if (!tabs.size) openLaunch();
   }
   function doLaunch(d) { if (d.shell && d.dir) spawn(d.shell, d.dir, ''); else openLaunch({ shell: d.shell, dir: d.dir }); }
+  // test hook (CDP): window.goblin.tabs / .active
+  window.goblin = { tabs, get active() { return active; } };
   document.body.classList.add('at-nav');
   post('ready');
 })();
