@@ -32,13 +32,22 @@
   for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
   const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
   // appearance, as saved by the host (state.json); the settings drawer edits it live
-  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, profiles: {} };
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, profiles: {} };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
   const schemeName = id => { const p = cfg.profiles[id]?.scheme; return SCHEMES[p] ? p : SCHEMES[cfg.scheme] ? cfg.scheme : 'DECK'; };
   const accentOf = id => cfg.profiles[id]?.accent || cfg.accent || '';
   // see-through: cells on the default background draw nothing and #view's tinted surface shows
   function themeFor(t) { const s = SCHEMES[schemeName(t.shell.Id)]; return glass() ? { ...s, background: 'rgba(0,0,0,0)' } : s; }
+  // the UI theme: a fixed scheme, or FOLLOW (the active tab's scheme; NAV uses the default one).
+  // DECK keeps the hand-tuned tokens in deck.css; any other scheme derives them (:root.ui).
+  const sat = h => { if (!/^#[0-9a-f]{6}$/i.test(h || '')) return 0; const n = parseInt(h.slice(1), 16), c = [n >> 16, n >> 8 & 255, n & 255]; return (Math.max(...c) - Math.min(...c)) / 255; };
+  const uiFollowId = () => tabs.get(active)?.shell.Id ?? '';
+  function uiLook() {
+    const follow = cfg.ui === 'FOLLOW', id = uiFollowId();
+    const name = follow ? schemeName(id) : SCHEMES[cfg.ui] ? cfg.ui : 'DECK';
+    return { name, acc: cfg.uiAccent || (follow ? accentOf(id) : '') };
+  }
 
   const tabs = new Map();
   let order = [], active = 'nav', seq = 0;
@@ -654,7 +663,27 @@
       let { left, right } = chip.getBoundingClientRect();
       if (t) { const r = $('#tab-list').getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right); }
       root.setProperty('--hx', (left - bar.left) + 'px'); root.setProperty('--hw', Math.max(0, right - left) + 'px');
+      paintUI();
     });
+  }
+  let uiKey = null;
+  function paintUI() {
+    const { name, acc } = uiLook(), key = name + '|' + acc;
+    if (key === uiKey) return;
+    uiKey = key;
+    const s = SCHEMES[name], deck = name === 'DECK';
+    document.documentElement.classList.toggle('ui', !deck);
+    if (deck) for (const k of ['--u-base', '--u-ink', '--u-red']) root.removeProperty(k);
+    else {
+      root.setProperty('--u-base', s.background);
+      root.setProperty('--u-ink', `color-mix(in srgb, ${s.foreground} 70%, ${s.brightWhite})`);
+      root.setProperty('--u-red', sat(s.brightRed) > sat(s.red) ? s.brightRed : s.red);
+    }
+    // live colour: the accent, else a colourful cursor, else the scheme's stronger green
+    const phos = acc || (deck ? '' : sat(s.cursor) > .3 ? s.cursor : sat(s.brightGreen) >= sat(s.green) ? s.brightGreen : s.green);
+    if (phos) { root.setProperty('--phos', phos); root.setProperty('--phos-d', `color-mix(in srgb, ${phos} 55%, var(--plate))`); }
+    else { root.removeProperty('--phos'); root.removeProperty('--phos-d'); }
+    if (cfg.ui === 'FOLLOW') renderUI();
   }
   $('#tab-list').addEventListener('scroll', chrome);
   new ResizeObserver(chrome).observe($('#bar'));
@@ -678,7 +707,7 @@
     tabs.get(active)?.term.focus();
   }
   const seg = (sel, v) => { for (const b of $(sel).children) b.classList.toggle('on', b.dataset.v === String(v)); };
-  function renderSettings() { if (!S.hidden) { renderValues(); renderFonts(); renderProfiles(); } }
+  function renderSettings() { if (!S.hidden) { renderValues(); renderFonts(); renderUI(); renderProfiles(); } }
   function renderValues() {
     $('#s-opacity').value = Math.round(cfg.opacity * 100); $('#o-opacity').textContent = Math.round(cfg.opacity * 100) + '%';
     seg('#s-backdrop', cfg.backdrop); $('#s-backdrop').classList.toggle('idle', !glass());
@@ -706,16 +735,26 @@
       if (openProf !== r.id) return row;
       const tiles = (r.id === '*' ? [] : [[null, 'DEFAULT']]).concat(Object.keys(SCHEMES).map(n => [n, n]));
       const cur = r.id === '*' ? cfg.scheme : cfg.profiles[r.id]?.scheme || null;
-      return row + `<div class="edit" data-p="${esc(r.id)}"><div class="tiles">${tiles.map(([v, n]) => {
-        const s = SCHEMES[v ?? schemeName('')];
-        return `<button class="tile${(SCHEMES[cur] ? cur : null) === v ? ' on' : ''}${v ? '' : ' inh'}" data-s="${esc(v ?? '')}" style="background:${s.background};color:${s.foreground}"><b>${esc(n)}</b>${KEYS16.slice(1, 7).map(k => `<i style="background:${s[k]}"></i>`).join('')}</button>`;
-      }).join('')}</div><div class="accents"><label>ACCENT</label>${['', ...ACCENTS].map(a => `<button class="sw${(acc || '') === a ? ' on' : ''}${a ? '' : ' none'}" data-a="${a}"${a ? ` style="background:${a}"` : ''} aria-label="${a || 'none'}"></button>`).join('')}</div></div>`;
+      return row + editor(r.id, tiles.map(([v, n]) => [v, n, v ?? schemeName('')]), SCHEMES[cur] ? cur : null, acc);
     }).join('');
   }
+  // tiles: [value, label, scheme shown]; the '' swatch means none (profiles) or auto (UI)
+  const editor = (id, tiles, cur, acc) => `<div class="edit" data-p="${esc(id)}"><div class="tiles">${tiles.map(([v, n, show]) => {
+    const s = SCHEMES[show];
+    return `<button class="tile${cur === v ? ' on' : ''}${v && v !== 'FOLLOW' ? '' : ' inh'}" data-s="${esc(v ?? '')}" style="background:${s.background};color:${s.foreground}"><b>${esc(n)}</b>${KEYS16.slice(1, 7).map(k => `<i style="background:${s[k]}"></i>`).join('')}</button>`;
+  }).join('')}</div><div class="accents"><label>ACCENT</label>${['', ...ACCENTS].map(a => `<button class="sw${(acc || '') === a ? ' on' : ''}${a ? '' : ' none'}" data-a="${a}"${a ? ` style="background:${a}"` : ''} aria-label="${a || (id === 'ui' ? 'auto' : 'none')}"></button>`).join('')}</div></div>`;
+  function renderUI() {
+    if (S.hidden) return;
+    const { name } = uiLook(), follow = cfg.ui === 'FOLLOW', open = openProf === 'ui', cur = follow ? 'FOLLOW' : name;
+    const row = `<button class="prof${open ? ' open' : ''}" data-p="ui"${cfg.uiAccent ? ` style="--acc:${cfg.uiAccent}"` : ''}><i class="g">${cp(0xEB5C)}</i><b>THEME</b>${strip(name)}<em class="${cur === 'DECK' ? 'inh' : ''}">${esc(follow ? 'FOLLOW TAB' : name)}</em></button>`;
+    const tiles = [['FOLLOW', 'FOLLOW TAB', schemeName(uiFollowId())], ...Object.keys(SCHEMES).map(n => [n, n, n])];
+    $('#s-ui').innerHTML = row + (open ? editor('ui', tiles, cur, cfg.uiAccent) : '');
+  }
   function setProfile(id, k, v) {
-    if (id === '*') { cfg[k] = v || (k === 'scheme' ? 'DECK' : null); }
+    if (id === 'ui') { if (k === 'scheme') cfg.ui = v || 'DECK'; else cfg.uiAccent = v || null; }
+    else if (id === '*') { cfg[k] = v || (k === 'scheme' ? 'DECK' : null); }
     else { const p = { ...(cfg.profiles[id] || {}), [k]: v || null }; if (!p.scheme && !p.accent) delete cfg.profiles[id]; else cfg.profiles[id] = p; }
-    applyLook(); renderProfiles(); if (active === 'nav') nav(); save();
+    applyLook(); renderUI(); renderProfiles(); if (active === 'nav') nav(); save();
   }
   S.addEventListener('click', e => {
     const b = e.target.closest('button, li'); if (!b) return;
@@ -728,7 +767,7 @@
     else if (b.id === 's-webgl') webgl = !webgl;
     else if (b.id === 's-face') { $('#s-fonts').hidden = !$('#s-fonts').hidden; return renderFonts(); }
     else if (b.dataset.f !== undefined) { cfg.font = b.dataset.f || null; $('#s-fonts').hidden = true; document.fonts.load(`${fontSize}px ${fontChain()}`).catch(() => { }).finally(() => { applyLook(); renderSettings(); }); save(); return; }
-    else if (b.dataset.p !== undefined && b.classList.contains('prof')) { openProf = openProf === b.dataset.p ? null : b.dataset.p; return renderProfiles(); }
+    else if (b.dataset.p !== undefined && b.classList.contains('prof')) { openProf = openProf === b.dataset.p ? null : b.dataset.p; renderUI(); return renderProfiles(); }
     else if (b.dataset.s !== undefined) return setProfile(b.closest('.edit').dataset.p, 'scheme', b.dataset.s);
     else if (b.dataset.a !== undefined) return setProfile(b.closest('.edit').dataset.p, 'accent', b.dataset.a);
     else return;

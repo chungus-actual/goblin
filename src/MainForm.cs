@@ -291,6 +291,8 @@ namespace Goblin
             state.Scrollback = (int)D("scrollback", 0, 200000, state.Scrollback);
             if (m.TryGetValue("scheme", out var sc)) state.Scheme = Name(sc) ?? "DECK";
             if (m.ContainsKey("accent")) state.Accent = Hex(m["accent"]);
+            if (m.TryGetValue("ui", out var ui)) state.Ui = Name(ui) ?? "DECK";
+            if (m.ContainsKey("uiAccent")) state.UiAccent = Hex(m["uiAccent"]);
             if (m.TryGetValue("profiles", out var pv) && pv is Dictionary<string, object> pd)
             {
                 var next = new Dictionary<string, Profile>();
@@ -321,7 +323,7 @@ namespace Goblin
                 look = new
                 {
                     opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
-                    scheme = state.Scheme, accent = state.Accent, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
+                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
                     profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
                 },
                 lastShell = state.LastShell,

@@ -32,6 +32,8 @@ namespace Goblin
         public int Scrollback { get; set; } = 10000;
         public string Scheme { get; set; } = "DECK";
         public string Accent { get; set; }
+        public string Ui { get; set; } = "DECK";
+        public string UiAccent { get; set; }
         public Dictionary<string, Profile> Profiles { get; set; } = new Dictionary<string, Profile>();
         public Dictionary<string, Dictionary<string, string>> Schemes { get; set; } = new Dictionary<string, Dictionary<string, string>>();
 

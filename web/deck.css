@@ -10,7 +10,7 @@
   --stroke: #24332f; --stroke-hi: #4f6a62;
   --ink: #e2e9e4; --ink-2: #8da399; --ink-3: #56685f;
   --phos: #63f7a6; --phos-d: #2f8f5e; --red: #ff5f5f;
-  --hatch: repeating-linear-gradient(135deg, transparent 0 5px, rgba(141,163,153,.10) 5px 6px);
+  --hatch: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--ink-2) 10%, transparent) 5px 6px);
   --bar: 34px; --cut: 9px;
   --alpha: 1; --view: var(--plate); --hx: 0px; --hw: 0px;
   /* see-through surfaces (opacity setting); at --alpha 1 these are the plain colours */
@@ -19,6 +19,19 @@
   --view-a: color-mix(in srgb, var(--view) calc(var(--alpha) * 100%), transparent);
   --mono: 'JBM', 'Sym', 'Hack NF', 'Hack Nerd Font', 'Symbols Nerd Font', monospace;
   color-scheme: dark;
+}
+/* UI theme from a terminal scheme (settings > INTERFACE): app.js sets the four inputs, the
+   structure takes a little of the live colour the way DECK's sage does */
+:root.ui {
+  --u-tone: color-mix(in srgb, var(--phos) 12%, var(--u-ink));
+  --bg: color-mix(in srgb, var(--u-base) 60%, #000); --plate: var(--u-base);
+  --plate-2: color-mix(in srgb, var(--u-ink) 6%, var(--u-base));
+  --stroke: color-mix(in srgb, var(--u-tone) 16%, var(--u-base));
+  --stroke-hi: color-mix(in srgb, var(--u-tone) 36%, var(--u-base));
+  --ink: var(--u-ink);
+  --ink-2: color-mix(in srgb, var(--u-tone) 62%, var(--u-base));
+  --ink-3: color-mix(in srgb, var(--u-tone) 38%, var(--u-base));
+  --red: var(--u-red);
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; overflow: hidden; background: transparent; color: var(--ink); }
@@ -162,13 +175,13 @@ body.at-nav #view { background: var(--bg-a); }
 .card .stats b { font: 400 13px/1 'JBM'; letter-spacing: 0; color: var(--ink); }
 .card svg { width: 100%; height: 26px; display: block; }
 .card svg path.line { fill: none; stroke: var(--ink-3); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-.card svg path.area { fill: rgba(99, 247, 166, .07); stroke: none; }
+.card svg path.area { fill: color-mix(in srgb, var(--phos) 7%, transparent); stroke: none; }
 .card.live svg path.line { stroke: var(--phos); }
 .card .keys { display: flex; gap: 6px; flex-wrap: wrap; }
 .card .keys .key { height: 24px; padding: 0 9px; font-size: 10px; }
 
 /* ---------------------------------------------------------------- launcher */
-#launch { position: fixed; inset: var(--bar) 0 0 0; display: grid; place-items: start center; padding-top: 9vh; background: rgba(4, 7, 10, .72); backdrop-filter: blur(2px); z-index: 20; }
+#launch { position: fixed; inset: var(--bar) 0 0 0; display: grid; place-items: start center; padding-top: 9vh; background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(2px); z-index: 20; }
 #launch-plate { width: min(780px, 92vw); padding: 26px 20px 18px; display: grid; gap: 14px; }
 #launch-plate::after { background: var(--bg); }
 #shells { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -237,7 +250,7 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--phos); }
 #s-fonts li:hover { background: var(--plate-2); color: var(--ink); }
 #s-fonts li.on { background: var(--ink); color: var(--bg); }
 
-#s-profiles { display: grid; }
+#s-profiles, #s-ui { display: grid; }
 .prof { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 104px; align-items: center; gap: 10px; height: 30px; padding: 0 8px; text-align: left; }
 .prof .g { font-size: 14px; color: var(--acc, var(--ink-3)); }
 .prof b { font: 700 11px/1 'Barlow'; letter-spacing: .12em; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
