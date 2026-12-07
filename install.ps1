@@ -1,10 +1,10 @@
 # Builds Goblin and installs it to %LOCALAPPDATA%\Programs\Goblin with a Start menu shortcut.
 # -ContextMenu also adds "Goblin here" to folder right-click menus (HKCU only).
-param([switch]$ContextMenu)
+# -Dotnet points at a dotnet.exe that isn't on PATH.
+param([switch]$ContextMenu, [string]$Dotnet = 'dotnet')
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$dotnet = Join-Path $root '..\Relay\.tools\dotnet\dotnet.exe'
-if (-not (Test-Path $dotnet)) { $dotnet = 'dotnet' }
+$dotnet = $Dotnet
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_NOLOGO = '1'
 & $dotnet build "$root\Goblin.csproj" -c Release -o "$root\bin" | Select-String -Pattern ' error |Build succeeded'
 if ($LASTEXITCODE) { throw 'build failed' }
