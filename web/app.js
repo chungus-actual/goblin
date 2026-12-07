@@ -18,7 +18,7 @@
 
   const tabs = new Map();
   let order = [], active = 'nav', seq = 0;
-  let webgl = true, shells = [], home = '', fontSize = 14, recent = [], ccSet = new Set();
+  let webgl = true, shells = [], home = '', fontSize = 14, baseSize = 14, lineHeight = 1.12, recent = [], ccSet = new Set();
   let places = { recent: [], cc: [], roots: [] }, dirCache = { path: null, ok: false, items: [] };
   let progressState = -1, quitArmed = 0, booted = false, pendingLaunch = null, history = [], lastTab = null;
   let restoring = null, restoreActive = null, sizing = false;
@@ -60,7 +60,7 @@
     const t = tabs.get(d.id);
     switch (d.type) {
       case 'init':
-        shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = d.fontSize || 14; recent = d.recent || []; history = d.history || [];
+        shells = d.shells; home = d.home; webgl = d.webgl !== false; if (d.font) { FONT = `'${d.font}', ${FONT}`; document.documentElement.style.setProperty('--mono', FONT); } fontSize = baseSize = d.fontSize || 14; if (d.lineHeight >= 0.8 && d.lineHeight <= 2) lineHeight = d.lineHeight; recent = d.recent || []; history = d.history || [];
         L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
         if (d.tabs?.length) { restoring = new Map(d.tabs.map(x => [x.id, x])); restoreActive = d.active; }
         setMax(d.max); boot(); break;
@@ -128,7 +128,7 @@
 
   function makeTerm(t) {
     const term = new Terminal({
-      fontFamily: FONT, fontSize, lineHeight: 1.12, cursorBlink: true, cursorStyle: 'bar', cursorWidth: 2, scrollback: 10000,
+      fontFamily: FONT, fontSize, lineHeight, cursorBlink: true, cursorStyle: 'bar', cursorWidth: 2, scrollback: 10000,
       allowProposedApi: true, theme: THEME, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, customGlyphs: true,
       fontWeight: 400, fontWeightBold: 700, smoothScrollDuration: 0, rescaleOverlappingGlyphs: true,
     });
@@ -303,7 +303,7 @@
   new ResizeObserver(() => { fitAll(); if (active === 'nav') layoutCards(); }).observe($('#view'));
 
   function zoom(d) {
-    fontSize = d === 0 ? 14 : Math.max(8, Math.min(32, fontSize + d));
+    fontSize = d === 0 ? baseSize : Math.max(8, Math.min(32, fontSize + d));
     for (const t of tabs.values()) t.term.options.fontSize = fontSize;
     fitAll(); post('font', { size: fontSize });
   }

@@ -22,6 +22,7 @@ namespace Goblin
         public List<RootDir> Roots { get; set; } = new List<RootDir>();
         public string Claude { get; set; }
         public string Font { get; set; }
+        public double LineHeight { get; set; } = 1.12;
         public bool WebGL { get; set; } = true;
 
         // GOBLIN_PROFILE=x gives a separate window, state and webview profile (testing beside the daily one)

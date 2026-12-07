@@ -252,6 +252,7 @@ namespace Goblin
                 shells,
                 fontSize = state.FontSize,
                 font = state.Font,
+                lineHeight = state.LineHeight,
                 webgl = state.WebGL && Environment.GetEnvironmentVariable("GOBLIN_NOGL") != "1",
                 lastShell = state.LastShell,
                 home,

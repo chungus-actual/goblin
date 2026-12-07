@@ -44,7 +44,8 @@ Frameless DECK-styled terminal for Windows. Native shells over ConPTY, tabs in t
 |---|---|---|
 | `Roots` | `[]` | `[{ "Path": "E:\\Hobbies\\Tech", "Depth": 2 }]` folders listed in the launcher |
 | `Font` | | terminal font family, ahead of the bundled JetBrains Mono / Nerd Font v3 / Hack NF chain |
-| `FontSize` | 14 | |
+| `FontSize` | 14 | px; Ctrl+0 returns to the size Goblin started with |
+| `LineHeight` | 1.12 | 1 = the font's natural height (Windows Terminal) |
 | `WebGL` | true | false = DOM renderer, ~55 MB less, slower on heavy output |
 | `Claude` | | path to claude.exe when not in `~\.local\bin` or PATH |
 
