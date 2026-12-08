@@ -134,7 +134,8 @@ body.rail { --rail-w: 280px; grid-template-columns: var(--rail-w) minmax(0, 1fr)
 body.rail.fold { --rail-w: 52px; }
 body.rail #bar { grid-column: 1 / -1; }
 body.rail #view { grid-row: 2; grid-column: 2; }
-body.rail #nav-tab { display: none; }
+body.rail #tabs { display: none; }
+body.rail #bar { grid-template-columns: 1fr auto; }
 #rail { grid-row: 2; grid-column: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--bg-a); overflow: hidden; }
 #rail .rh { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px 0 8px; }
 #rail .rs { flex: 1; min-width: 0; padding-left: 6px; font: 700 10.5px/1 'JBM'; letter-spacing: 0; color: var(--phos); white-space: nowrap; overflow: hidden; }
@@ -240,7 +241,10 @@ body.fold .re .ac:not(:empty)::before { font-size: 8.5px; }
 .key.danger:hover { border-color: var(--red); color: var(--red); }
 
 .plate { position: relative; isolation: isolate; }
-.plate::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--stroke-hi); clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px); }
+/* the frame is a 1 px ring (evenodd hole where the plate sits), so a see-through plate never
+   shows the frame's state colour across the whole card */
+.plate::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--stroke-hi);
+  clip-path: polygon(evenodd, 14px 0, 100% 0, 100% 100%, 0 100%, 0 14px, 14px 0, 14.6px 1px, calc(100% - 1px) 1px, calc(100% - 1px) calc(100% - 1px), 1px calc(100% - 1px), 1px 14.6px, 14.6px 1px); }
 .plate::after { content: ""; position: absolute; inset: 1px; z-index: -1; background: var(--plate); clip-path: polygon(13.6px 0, 100% 0, 100% 100%, 0 100%, 0 13.6px); }
 .legend, .legend-r { position: absolute; top: -7px; padding: 0 6px; background: var(--bg); font: 700 11px/14px 'Barlow'; letter-spacing: .18em; color: var(--ink-2); text-transform: uppercase; white-space: nowrap; }
 .legend { left: 22px; }

@@ -74,7 +74,8 @@
   }
   function markReady(t) { if (!t.attn) { t.attn = true; t.readyAt = now(); } }
   // READY (went quiet while unseen) or a Claude session waiting on the user (a permission or a question)
-  const wants = t => (t.attn && !t.live) || t.waiting;
+  // always a boolean: classList.toggle(name, undefined) flips the class instead of clearing it
+  const wants = t => !!((t.attn && !t.live) || t.waiting);
   // a tab worth a second press before closing: streaming, or a Claude session still running
   const precious = t => t.live || (t.shell.Kind === 'cc' && t.status === 'running');
   const cleanTitle = s => (s || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
@@ -1023,7 +1024,7 @@
       const chip = t ? t.tabEl : $('#nav-tab'), bar = $('#bar').getBoundingClientRect();
       let { left, right } = chip.getBoundingClientRect();
       if (t) { const r = $('#tab-list').getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right); }
-      if (!t && cfg.rail) right = left;
+      if (cfg.rail) right = left; // the rail replaces the tab strip: no chip, no hole
       root.setProperty('--hx', (left - bar.left) + 'px'); root.setProperty('--hw', Math.max(0, right - left) + 'px');
       paintUI();
     });
