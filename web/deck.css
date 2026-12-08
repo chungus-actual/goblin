@@ -313,6 +313,8 @@ body.fold .re .ac:not(:empty)::before { font-size: 8.5px; }
 .card .ag.quiet .dot { border-color: var(--phos-d); }
 .card .ag.done .dot { background: var(--ink-3); }
 .card .ag.gone .dot { background: var(--hatch); }
+.card .ag.sh .dot, .re .ag.sh .dot { transform: rotate(45deg) scale(.82); }
+.card .ag.sh .tl, .re .ag.sh .ds { color: var(--ink-2); }
 .card .ag[data-wt] { cursor: pointer; }
 .card .ag[data-wt]:hover { background: var(--plate-2); }
 .card .ag.more { display: block; color: var(--ink-3); font-size: 10.5px; padding-left: 17px; }

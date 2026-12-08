@@ -416,7 +416,7 @@
     rcb.hidden = !rc; rcb.classList.toggle('on', !!rc?.on);
     setTitle(rcb, rc?.on ? 'Remote Control on' + (rc.url ? '\n' + rc.url + '\nclick: open it' : '') : 'Remote Control off (/rc)');
     $('#f-branch').classList.toggle('wt', !!t.wt); $('#f-branch').title = t.wt ? 'worktree of ' + t.wt : '';
-    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : '', s?.tok ? tokText(tokSum(s.tok)) + ' TOK' : '', k.n ? `${k.run}/${k.n} AGENTS` : ''].filter(Boolean).join('   ');
+    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : '', s?.tok ? tokText(tokSum(s.tok)) + ' TOK' : '', k.n ? `${k.run}/${k.n} AGENTS` : '', shellCount(t) ? shellCount(t) + ' BG' : ''].filter(Boolean).join('   ');
   }
   function exitbar() {
     const t = tabs.get(active), bar = $('#exitbar');
@@ -559,7 +559,8 @@
     while (RL.children.length > order.length) RL.lastElementChild.remove();
     $('[data-r="nav"]').classList.toggle('on', active === 'nav');
     const live = [...tabs.values()].filter(t => t.live).length, run = [...tabs.values()].reduce((a, t) => a + agentCounts(t).run, 0);
-    setText($('#rail .rs'), [live && live + ' LIVE', run && run + (run > 1 ? ' AGENTS' : ' AGENT')].filter(Boolean).join(' · '));
+    const bg = [...tabs.values()].reduce((a, t) => a + shellCount(t), 0);
+    setText($('#rail .rs'), [live && live + ' LIVE', run && run + (run > 1 ? ' AGENTS' : ' AGENT'), bg && bg + ' BG'].filter(Boolean).join(' · '));
     const n = now(), wall = Date.now();
     order.forEach((id, i) => paintRail(tabs.get(id), i, n));
     if (!cfg.railOpen) { RL.classList.remove('tight', 'tiny'); return; }
@@ -590,18 +591,19 @@
   }
   // a card's running agents, parents before children, at most `max` rows
   function railAgents(t, max, wall) {
-    const list = (ccOf(t)?.list || []).filter(a => agentState(t, a, wall) !== 'done');
+    const list = itemsOf(t, ccOf(t)).filter(a => agentState(t, a, wall) !== 'done');
     const tree = agentTree(list), box = t.railEl.querySelector('.ra'), els = t.railAg ||= new Map();
     const shown = tree.slice(0, max).map(([a, d]) => {
       let r = els.get(a.id);
       if (!r) { r = document.createElement('div'); r.innerHTML = '<i class="dot"></i><span class="ds"></span><span class="tm"></span>'; els.set(a.id, r); }
-      const s = agentState(t, a, wall), cl = 'ag ' + s + (d ? ' kid' : '');
+      const s = agentState(t, a, wall), cl = 'ag ' + s + (d ? ' kid' : '') + (a.sh ? ' sh' : '');
       if (r.className !== cl) r.className = cl;
       r.style.setProperty('--d', d);
       setText(r.children[1], a.desc || a.type || a.id);
       setText(r.children[2], s === 'quiet' ? 'QUIET' : dur(wall - a.start));
       if (a.wt) r.dataset.wt = a.wt; else delete r.dataset.wt;
-      setTitle(r, [a.desc, [a.type, a.model].filter(Boolean).join(' · '), a.wt && 'worktree ' + a.wt, a.tool, a.wt && 'click: open a tab here'].filter(Boolean).join('\n'));
+      setTitle(r, a.sh ? [a.desc, a.cmd, a.tool].filter(Boolean).join('\n')
+        : [a.desc, [a.type, a.model].filter(Boolean).join(' · '), a.wt && 'worktree ' + a.wt, a.tool, a.wt && 'click: open a tab here'].filter(Boolean).join('\n'));
       return r;
     });
     const more = tree.length - shown.length, m = t.railMore ||= Object.assign(document.createElement('div'), { className: 'more' });
@@ -653,8 +655,16 @@
   function agentState(t, a, wall) {
     if (a.done) return 'done';
     if (t.status !== 'running') return 'gone';
+    if (a.sh) return 'run'; // a shell can sit silent for hours (a server, a watcher)
     return wall - a.last > QUIET_MS ? 'quiet' : 'run';
   }
+  // background shells and monitors, shaped like agents so they sit in the same tree (under the
+  // agent that started them, if one did)
+  const shellItems = cc => (cc?.sh || []).map(x => ({ id: 'sh:' + x.id, parent: x.parent, desc: x.desc || x.cmd, type: (x.kind || '').toUpperCase(),
+    done: x.done, start: x.start, last: x.end || x.at || x.start, sh: true, tool: x.line || x.cmd, status: x.status, cmd: x.cmd }));
+  const shellEnd = a => a.status === 'completed' ? 'DONE' : (a.status || 'ENDED').toUpperCase();
+  const itemsOf = (t, cc) => [...(cc?.list || []), ...shellItems(cc)];
+  function shellCount(t) { if (!ccOf(t) || t.status !== 'running') return 0; return (ccOf(t).sh || []).filter(x => !x.done).length; }
   function agentCounts(t) {
     const c = ccOf(t), w = Date.now(); let run = 0;
     if (c) for (const a of c.list) if (agentState(t, a, w) === 'run') run++;
@@ -674,19 +684,20 @@
   const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
   const setTitle = (el, v) => { if (el.title !== v) el.title = v; };
   function agentRows(t, c, pre) {
-    const box = c.querySelector('.agents'), cc = ccOf(t), list = cc?.list || [];
+    const box = c.querySelector('.agents'), cc = ccOf(t), list = itemsOf(t, cc);
     box.hidden = !list.length;
     if (!list.length) return;
     const wall = Date.now(), rows = box.querySelector('.rows'), els = t.agEls ||= new Map();
     let run = 0, quiet = 0, open = 0;
-    for (const a of list) { const s = agentState(t, a, wall); if (s === 'run') run++; else if (s === 'quiet') quiet++; if (s !== 'done') open++; }
-    const done = cc.n - open;
-    setText(box.querySelector('.sum'), [run && run + ' RUNNING', quiet && quiet + ' QUIET', done && done + ' DONE'].filter(Boolean).join(' · '));
+    for (const a of list) { if (a.sh) continue; const s = agentState(t, a, wall); if (s === 'run') run++; else if (s === 'quiet') quiet++; if (s !== 'done') open++; }
+    const done = cc.n - open, shr = shellCount(t);
+    box.querySelector('.ah b').textContent = cc.n ? 'AGENTS' : 'SHELLS';
+    setText(box.querySelector('.sum'), [run && run + ' RUNNING', quiet && quiet + ' QUIET', done && done + ' DONE', shr && shr + (shr > 1 ? ' SHELLS' : ' SHELL')].filter(Boolean).join(' · '));
     setText(box.querySelector('.ss'), t.status === 'running' && cc.st ? [cc.name, STATUS[cc.st] || cc.st.toUpperCase()].filter(Boolean).join(' · ') : '');
     // the agents take up to about half of the preview's space; the rest stays terminal output
     const fit = Math.max(1, Math.floor((pre.clientHeight + rows.clientHeight) * 0.5 / 17));
     const tree = agentTree(list), shown = tree.length > fit ? tree.slice(0, fit - 1) : tree;
-    const hidden = cc.n - shown.length;
+    const hidden = cc.n + (cc.shn || 0) - shown.length;
     const want = shown.map(([a, d]) => {
       let r = els.get(a.id);
       if (!r) {
@@ -695,17 +706,18 @@
         els.set(a.id, r);
       }
       const s = agentState(t, a, wall), f = r.children;
-      const cls = 'ag ' + s + (d ? ' kid' : '');
+      const cls = 'ag ' + s + (d ? ' kid' : '') + (a.sh ? ' sh' : '');
       if (r.className !== cls) r.className = cls;
       r.style.setProperty('--d', d);
       setText(f[1], a.desc || a.type || a.id);
       setText(f[2], [a.type, shortModel(a.model)].filter(Boolean).join(' · '));
       setText(f[3], a.wb || (a.wt ? leaf(a.wt) : ''));
-      setText(f[4], s === 'run' ? a.tool || '' : s === 'done' ? 'DONE' : s === 'quiet' ? 'QUIET ' + ago(wall - a.last) : 'STOPPED');
+      setText(f[4], s === 'run' ? a.tool || '' : s === 'done' ? (a.sh ? shellEnd(a) : 'DONE') : s === 'quiet' ? 'QUIET ' + ago(wall - a.last) : 'STOPPED');
       setText(f[5], a.tok ? tokText(a.tok) : '');
       setText(f[6], s === 'done' || s === 'gone' ? ago(wall - a.last) : dur(wall - a.start));
       if (a.wt) r.dataset.wt = a.wt; else delete r.dataset.wt;
-      setTitle(r, [a.desc, [a.type, a.model].filter(Boolean).join(' · '), a.wt && 'worktree ' + a.wt + (a.wb ? ' (' + a.wb + ')' : ''), a.tool, a.wt && 'click: open a tab here'].filter(Boolean).join('\n'));
+      setTitle(r, a.sh ? [a.desc, a.cmd, a.done ? shellEnd(a) : a.tool].filter(Boolean).join('\n')
+        : [a.desc, [a.type, a.model].filter(Boolean).join(' · '), a.wt && 'worktree ' + a.wt + (a.wb ? ' (' + a.wb + ')' : ''), a.tool, a.wt && 'click: open a tab here'].filter(Boolean).join('\n'));
       return r;
     });
     if (hidden > 0) {

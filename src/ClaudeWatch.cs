@@ -31,6 +31,15 @@ namespace Goblin
             public bool Done; public long Start, Last, Tok; public DateTime MetaAt;
         }
 
+        // a background shell or monitor the session (or one of its agents) started
+        sealed class BgShell
+        {
+            public string Id, Kind, Desc, Cmd, Parent, Out, Status, Line;
+            public bool Done; public long Start, End, LineAt;
+        }
+        readonly Dictionary<string, BgShell> shells = new Dictionary<string, BgShell>();
+        readonly Dictionary<string, string[]> pendingBg = new Dictionary<string, string[]>(); // tool_use id -> kind, desc, command, parent agent
+
         readonly DateTime since;   // only what happened after the tab started counts (a --resume brings old work)
         readonly object gate = new object();
         readonly Dictionary<string, long> offsets = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -60,7 +69,10 @@ namespace Goblin
                 var list = agents.Values.OrderBy(a => a.Done ? 1 : 0).ThenBy(a => a.Done ? -a.Last : a.Start).Take(48)
                     .Select(a => new { id = a.Id, desc = a.Desc, type = a.Type, model = a.Model, parent = a.Parent, wt = a.Wt, wb = a.Wb, tool = a.Tool, done = a.Done, start = a.Start, last = a.Last, tok = a.Tok })
                     .ToList();
-                return new { st = status, name, at = statusAt, n = agents.Count, list };
+                var sh = shells.Values.OrderBy(x => x.Done ? 1 : 0).ThenBy(x => x.Done ? -x.End : x.Start).Take(16)
+                    .Select(x => new { id = x.Id, kind = x.Kind, desc = x.Desc, cmd = x.Cmd, parent = x.Parent, done = x.Done, status = x.Status, start = x.Start, end = x.End, line = x.Line, at = x.LineAt })
+                    .ToList();
+                return new { st = status, name, at = statusAt, n = agents.Count, list, sh, shn = shells.Count };
             }
         }
 
@@ -93,7 +105,7 @@ namespace Goblin
             if (sid == null || !Regex.IsMatch(sid, "^[A-Za-z0-9-]+$")) return;
             lock (gate)
             {
-                if (sid != session) { session = sid; ctx = 0; agents.Clear(); } // /clear and /resume switch sessions; totals carry on
+                if (sid != session) { session = sid; ctx = 0; agents.Clear(); shells.Clear(); pendingBg.Clear(); } // /clear and /resume switch sessions; totals carry on
                 status = st; name = nm; statusAt = at;
             }
 
@@ -101,7 +113,12 @@ namespace Goblin
             if (main == null) return;
             Scan(main, null);
             string sub = Path.Combine(Path.GetDirectoryName(main), sid, "subagents");
-            if (!Directory.Exists(sub)) return;
+            if (Directory.Exists(sub)) Subagents(sub, withAgents);
+            if (withAgents) ShellOutput();
+        }
+
+        void Subagents(string sub, bool withAgents)
+        {
             foreach (var f in Directory.EnumerateFiles(sub, "agent-*.jsonl"))
             {
                 if (older.Contains(f)) continue;
@@ -208,22 +225,39 @@ namespace Goblin
         void Line(string line, Agent agent)
         {
             bool rc = agent == null && (line.IndexOf("\"bridge_status\"", StringComparison.Ordinal) >= 0 || line.IndexOf("\"remote-control\"", StringComparison.Ordinal) >= 0);
-            if (!rc && line.IndexOf("\"assistant\"", StringComparison.Ordinal) < 0) return;
+            bool bg = line.IndexOf("task-notification>", StringComparison.Ordinal) >= 0 || line.IndexOf("\"backgroundTaskId\"", StringComparison.Ordinal) >= 0
+                || line.IndexOf("\"taskId\"", StringComparison.Ordinal) >= 0 || line.IndexOf("Successfully stopped task", StringComparison.Ordinal) >= 0;
+            if (!rc && !bg && line.IndexOf("\"assistant\"", StringComparison.Ordinal) < 0) return;
             Dictionary<string, object> d;
             try { d = json.Deserialize<Dictionary<string, object>>(line); } catch { return; }
-            if (rc && d.TryGetValue("timestamp", out var rts) && rts is string rtss &&
-                DateTime.TryParse(rtss, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var rwhen) && rwhen >= since && SystemLine(d)) return;
-            if (!(d.TryGetValue("type", out var ty) && ty as string == "assistant")) return;
-            if (!(d.TryGetValue("message", out var mo) && mo is Dictionary<string, object> m)) return;
+            long at = 0;
             if (d.TryGetValue("timestamp", out var ts) && ts is string tss &&
-                DateTime.TryParse(tss, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var when) && when < since) return;
-            // a subagent's latest tool call: what it is doing right now
-            if (agent != null && m.TryGetValue("content", out var co) && co is IEnumerable blocks && !(co is string))
+                DateTime.TryParse(tss, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var when))
+            {
+                if (when < since) return;
+                at = Ms(when);
+            }
+            if (rc && SystemLine(d)) return;
+            string type = Str(d, "type");
+            if (type == "user" || type == "queue-operation") { if (bg) BgLine(d, type, agent, at); return; }
+            if (type != "assistant") return;
+            if (!(d.TryGetValue("message", out var mo) && mo is Dictionary<string, object> m)) return;
+            if (m.TryGetValue("content", out var co) && co is IEnumerable blocks && !(co is string))
                 foreach (var bo in blocks)
                     if (bo is Dictionary<string, object> b && Str(b, "type") == "tool_use")
                     {
-                        string brief = Brief(Str(b, "name"), b.TryGetValue("input", out var io) ? io as Dictionary<string, object> : null);
-                        lock (gate) agent.Tool = brief;
+                        var input = b.TryGetValue("input", out var io) ? io as Dictionary<string, object> : null;
+                        // a subagent's latest tool call: what it is doing right now
+                        if (agent != null) { string brief = Brief(Str(b, "name"), input); lock (gate) agent.Tool = brief; }
+                        // a background shell or monitor being started: its result line names the task
+                        string tool = Str(b, "name"), tuid = Str(b, "id");
+                        bool bash = tool == "Bash" && input != null && input.TryGetValue("run_in_background", out var rib) && rib is bool rb && rb;
+                        if (tuid != null && input != null && (bash || tool == "Monitor"))
+                            lock (gate)
+                            {
+                                if (pendingBg.Count > 256) pendingBg.Clear();
+                                pendingBg[tuid] = new[] { bash ? "bash" : "monitor", Str(input, "description"), Str(input, "command"), agent?.Id };
+                            }
                     }
             if (!(m.TryGetValue("usage", out var uo) && uo is Dictionary<string, object> u)) return;
             string id = Str(m, "id") ?? Str(d, "requestId");
@@ -234,6 +268,82 @@ namespace Goblin
                 inp += i; outp += o; cacheW += cw; cacheR += cr; msgs++;
                 if (agent == null) ctx = i + cw + cr; // what the model saw on the latest main-thread request
                 else agent.Tok += i + o + cw + cr;
+            }
+        }
+
+        // background tasks: started (a tool result carrying the task id), stopped (TaskStop's result),
+        // or ended (a <task-notification> with a <status>, queued or delivered as a user message)
+        void BgLine(Dictionary<string, object> d, string type, Agent agent, long at)
+        {
+            if (type == "user" && d.TryGetValue("toolUseResult", out var tro) && tro is Dictionary<string, object> r)
+            {
+                string tid = Str(r, "backgroundTaskId") ?? Str(r, "taskId"), tuid = null;
+                if (d.TryGetValue("message", out var mo) && mo is Dictionary<string, object> m && m.TryGetValue("content", out var co) && co is IEnumerable blocks && !(co is string))
+                    foreach (var bo in blocks) if (bo is Dictionary<string, object> b && Str(b, "tool_use_id") is string u) { tuid = u; break; }
+                lock (gate)
+                {
+                    if (tid != null && tuid != null && pendingBg.TryGetValue(tuid, out var p))
+                    {
+                        pendingBg.Remove(tuid);
+                        shells[tid] = new BgShell { Id = tid, Kind = p[0], Desc = p[1], Cmd = p[2], Parent = p[3], Out = Str(r, "backgroundOutputPath"), Start = at };
+                    }
+                    if (Str(r, "task_id") is string stopped && (Str(r, "message") ?? "").StartsWith("Successfully stopped", StringComparison.Ordinal) && shells.TryGetValue(stopped, out var s) && !s.Done)
+                    { s.Done = true; s.Status = "stopped"; s.End = at; }
+                }
+            }
+            string text = type == "queue-operation" ? (Str(d, "operation") == "enqueue" ? Str(d, "content") : null) : UserText(d);
+            if (text == null || !text.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal)) return;
+            var mid = Regex.Match(text, "<task-id>([A-Za-z0-9_-]+)</task-id>");
+            var mst = Regex.Match(text, "<status>([A-Za-z_]+)</status>");
+            if (!mid.Success || !mst.Success) return;
+            lock (gate) if (shells.TryGetValue(mid.Groups[1].Value, out var s) && !s.Done) { s.Done = true; s.Status = mst.Groups[1].Value; s.End = at; }
+        }
+
+        string UserText(Dictionary<string, object> d)
+        {
+            if (!(d.TryGetValue("message", out var mo) && mo is Dictionary<string, object> m) || !m.TryGetValue("content", out var co)) return null;
+            if (co is string str) return str;
+            if (!(co is IEnumerable blocks)) return null;
+            foreach (var bo in blocks) if (bo is Dictionary<string, object> b && Str(b, "type") == "text") return Str(b, "text");
+            return null;
+        }
+
+        // a running shell's latest output line, from the file Claude Code writes it to (only files in
+        // its own temp folder are read); monitors write beside the shells, named by their task id
+        static readonly string TaskRoot = Path.Combine(Path.GetTempPath(), "claude") + Path.DirectorySeparatorChar;
+        void ShellOutput()
+        {
+            List<BgShell> run;
+            string dir = null;
+            lock (gate)
+            {
+                run = shells.Values.Where(x => !x.Done).ToList();
+                dir = shells.Values.Select(x => x.Out).Where(o => o != null).Select(Path.GetDirectoryName).FirstOrDefault();
+            }
+            foreach (var s in run)
+            {
+                string f = s.Out ?? (dir != null ? Path.Combine(dir, s.Id + ".output") : null);
+                if (f == null) continue;
+                try
+                {
+                    f = Path.GetFullPath(f);
+                    if (!f.StartsWith(TaskRoot, StringComparison.OrdinalIgnoreCase) || !f.EndsWith(".output", StringComparison.OrdinalIgnoreCase) || !File.Exists(f)) continue;
+                    var fi = new FileInfo(f);
+                    string tail;
+                    using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        long n = Math.Min(fs.Length, 4096);
+                        fs.Seek(-n, SeekOrigin.End);
+                        var buf = new byte[n]; int got = 0, k;
+                        while (got < n && (k = fs.Read(buf, got, (int)n - got)) > 0) got += k;
+                        tail = Encoding.UTF8.GetString(buf, 0, got);
+                    }
+                    tail = Regex.Replace(tail, @"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r", "");
+                    string last = tail.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
+                    if (last != null && last.Length > 160) last = last.Substring(0, 160) + "…";
+                    lock (gate) { s.Line = last; s.LineAt = Ms(fi.LastWriteTimeUtc); }
+                }
+                catch { }
             }
         }
 
