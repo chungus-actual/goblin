@@ -94,7 +94,24 @@ namespace Goblin
             BackColor = mode != null ? Color.Black : Bg; // GDI black = alpha 0 on the glass
             web.DefaultBackgroundColor = mode != null ? Color.Transparent : Bg;
             Native.Glass(Handle, mode);
+            UpdateStyles();
+            SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027); // FRAMECHANGED|NOMOVE|NOSIZE|NOZORDER
             Invalidate();
+        }
+        bool Backdrop => glassMode == "blur" || glassMode == "mica";
+
+        // blur / mica extend the frame over the whole window, and DWM then draws its own caption
+        // buttons there, behind the page's. Those need WS_SYSMENU, so those modes go without it
+        // (minimize, maximize, snap and the taskbar hang off the other styles and still work).
+        // Set here, not with SetWindowLong: WinForms re-applies CreateParams and would undo it.
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                if (Backdrop) cp.Style &= ~0x80000; // WS_SYSMENU
+                return cp;
+            }
         }
 
         // the resize border around the page, tinted like the page instead of a fully clear ring
