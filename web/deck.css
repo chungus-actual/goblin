@@ -132,12 +132,18 @@ body.at-nav #view { background: var(--bg-a); }
 /* ---------------------------------------------------------------- rail: NAV as a left column */
 body.rail { --rail-w: 280px; grid-template-columns: var(--rail-w) minmax(0, 1fr); transition: grid-template-columns .24s cubic-bezier(.2, .8, .2, 1); }
 body.rail.fold { --rail-w: 52px; }
-body.rail #bar { grid-column: 1 / -1; }
+/* the rail runs the window's full height; the bar sits over the view only. Rail, bar and view are
+   one surface (the view's colour at the UI opacity), side by side and never stacked; a hairline
+   parts the rail from the view */
+body.rail { --rail-s: var(--view-a); }
+body.rail.at-nav { --rail-s: var(--bg-a); }
+body.rail #bar { grid-row: 1; grid-column: 2; }
 body.rail #view { grid-row: 2; grid-column: 2; }
 body.rail #tabs { display: none; }
 body.rail #bar { grid-template-columns: 1fr auto; }
-#rail { grid-row: 2; grid-column: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--bg-a); overflow: hidden; }
-#rail .rh { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px 0 8px; }
+body.rail #bar::before { background: var(--rail-s); clip-path: none; }
+#rail { grid-row: 1 / -1; grid-column: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--rail-s); box-shadow: inset -1px 0 var(--stroke); overflow: hidden; }
+#rail .rh { display: flex; align-items: center; gap: 2px; height: var(--bar); padding: 0 6px 0 8px; }
 #rail .rs { flex: 1; min-width: 0; padding-left: 6px; font: 700 10.5px/1 'JBM'; letter-spacing: 0; color: var(--phos); white-space: nowrap; overflow: hidden; }
 #rail .rb { width: 30px; height: 26px; display: grid; place-items: center; color: var(--ink-3); font-size: 14px; transition: color .15s, background .15s; }
 #rail .rb:hover { color: var(--ink); background: var(--plate-2); }
@@ -163,7 +169,7 @@ body.rail #bar { grid-template-columns: 1fr auto; }
 @keyframes rail-in { from { opacity: 0; transform: translateX(-16px); } }
 @keyframes rail-sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @keyframes rail-glow { 50% { filter: drop-shadow(0 0 6px var(--phos-d)); } }
-.re .legend, .re .legend-r { top: -6px; font-size: 9.5px; line-height: 12px; padding: 0 5px; }
+.re .legend, .re .legend-r { top: -6px; font-size: 9.5px; line-height: 12px; padding: 0 5px; background: var(--rail-s); }
 .re .legend { left: 18px; }
 .re .legend-r { right: 10px; color: var(--ink-3); }
 .re .legend-r.live { color: var(--phos); }
@@ -207,7 +213,6 @@ body.rail #bar { grid-template-columns: 1fr auto; }
 .re .more { font: 400 10px/16px 'JBM'; letter-spacing: 0; color: var(--ink-3); padding-left: 15px; }
 body.glass .re::after { background: var(--plate-a); }
 body.glass .re.on::after { background: color-mix(in srgb, var(--plate-2) calc(var(--alpha) * 100%), transparent); }
-body.glass .re .legend, body.glass .re .legend-r { background: var(--bg-a); }
 /* too many tabs for the full cards: first the detail goes, then the frames' words */
 #rail-list.tight, #rail-list.tiny { gap: 12px; }
 #rail-list.tight .r2, #rail-list.tight .ti, #rail-list.tight .sp, #rail-list.tight .ra,

@@ -1198,9 +1198,12 @@
   $('#nav-tab').onclick = () => select('nav');
   $('#tab-list').addEventListener('wheel', e => { e.currentTarget.scrollLeft += e.deltaY || e.deltaX; e.preventDefault(); }, { passive: false });
   $('#add').onclick = () => openLaunch();
-  const dragZone = e => e.target.id === 'drag' || e.target.id === 'tabs' || e.target.id === 'tab-list';
-  $('#bar').addEventListener('mousedown', e => { if (e.button === 0 && dragZone(e) && e.detail === 1) post('drag'); });
-  $('#bar').addEventListener('dblclick', e => { if (dragZone(e)) post('max'); });
+  // the rail's header shares the window's top edge with the bar, so its empty space drags too
+  const dragZone = e => e.target.id === 'drag' || e.target.id === 'tabs' || e.target.id === 'tab-list' || e.target.matches('#rail .rh, #rail .rs');
+  for (const el of [$('#bar'), $('#rail .rh')]) {
+    el.addEventListener('mousedown', e => { if (e.button === 0 && dragZone(e) && e.detail === 1) post('drag'); });
+    el.addEventListener('dblclick', e => { if (dragZone(e)) post('max'); });
+  }
   $('#win').onclick = e => {
     const w = e.target.closest('[data-w]')?.dataset.w;
     if (w === 'quit') quit(); else if (w === 'mic') dictate(); else if (w === 'set') S.hidden ? openSettings() : closeSettings(); else if (w) post(w);
