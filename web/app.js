@@ -591,6 +591,7 @@
   function paintRail(t, i, n) {
     const e = t.railEl, [txt, cls] = stateOf(t, n), k = agentCounts(t);
     e.classList.toggle('on', active === t.id); e.classList.toggle('live', t.live); e.classList.toggle('attn', wants(t)); e.classList.toggle('dead', t.status === 'exited');
+    e.classList.toggle('arm', t.armUntil > n);
     setText(e.querySelector('.ac'), k.run ? String(k.run) : '');
     setTitle(e, t.label + '\n' + where(t) + (t.branch ? '\n' + t.branch + (t.wt ? ' (worktree of ' + t.wt + ')' : '') : '') + (k.n ? `\n${k.run}/${k.n} agents running` : ''));
     if (!cfg.railOpen) return;
@@ -633,13 +634,14 @@
     const e = document.createElement('div');
     e.className = 're plate in'; tint(e, lookId(t));
     e.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
-      <div class="r1">${glyph(t, 'ic')}<b class="nm"></b><b class="ac"></b><i class="st"></i></div>
+      <div class="r1">${glyph(t, 'ic')}<b class="nm"></b><b class="ac"></b><i class="st"></i><span class="x g" title="Close">${cp(0xEA76)}</span></div>
       <div class="r2"><span class="wh"></span><span class="br"></span></div>
       <div class="ti"></div>
       <div class="sp"><svg viewBox="0 0 59 16" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg><span class="nums"></span></div>
       <div class="ra"></div>`;
     e.addEventListener('animationend', ev => { if (ev.animationName === 'rail-in') e.classList.remove('in'); });
     e.onclick = ev => {
+      if (ev.target.closest('.x')) return closeTab(t.id);
       const wt = ev.target.closest('.ag[data-wt]')?.dataset.wt;
       if (wt) return openLaunch({ dir: wt });
       select(t.id);
