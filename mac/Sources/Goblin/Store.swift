@@ -48,6 +48,9 @@ final class State {
     var uiAccent: String? { get { str("UiAccent") } set { d["UiAccent"] = newValue ?? NSNull() } }
     var usage: Bool { get { bool("Usage", true) } set { d["Usage"] = newValue } }
     var tokenCounts: Bool { get { bool("TokenCounts", true) } set { d["TokenCounts"] = newValue } }
+    var agents: Bool { get { bool("Agents", true) } set { d["Agents"] = newValue } }       // per-tab Claude status and subagent tree
+    var rail: Bool { get { bool("Rail", false) } set { d["Rail"] = newValue } }            // NAV as a left rail instead of a tab
+    var railOpen: Bool { get { bool("RailOpen", true) } set { d["RailOpen"] = newValue } } // the rail unfolded (else a column of tiles)
     var schemes: [String: Any] { d["Schemes"] as? [String: Any] ?? [:] }
     var profiles: [String: [String: Any]] { get { d["Profiles"] as? [String: [String: Any]] ?? [:] } set { d["Profiles"] = newValue } }
     var presets: [[String: Any]] { get { d["Presets"] as? [[String: Any]] ?? [] } set { d["Presets"] = newValue } }
@@ -143,22 +146,28 @@ enum Places {
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    static func gitBranch(_ dir: String) -> String? {
+    /// the branch (or short commit) checked out at dir, and the main checkout's folder when dir is inside
+    /// a linked worktree (its .git is a file naming <main>/.git/worktrees/<n>)
+    static func gitBranch(_ dir: String) -> (String?, String?) {
         var d = URL(fileURLWithPath: dir).standardizedFileURL
+        var worktree: String?
         while true {
             var git = d.appendingPathComponent(".git")
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: git.path, isDirectory: &isDir) {
                 if !isDir.boolValue { // worktree: "gitdir: <path>"
-                    guard let t = try? String(contentsOf: git, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), t.hasPrefix("gitdir:") else { return nil }
+                    guard let t = try? String(contentsOf: git, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), t.hasPrefix("gitdir:") else { return (nil, nil) }
                     let p = t.dropFirst(7).trimmingCharacters(in: .whitespaces)
-                    git = p.hasPrefix("/") ? URL(fileURLWithPath: p) : d.appendingPathComponent(p)
+                    git = (p.hasPrefix("/") ? URL(fileURLWithPath: p) : d.appendingPathComponent(p)).standardizedFileURL
+                    if let r = git.path.range(of: "^(.+)/\\.git/worktrees/[^/]+/?$", options: .regularExpression) {
+                        let path = String(git.path[r]); worktree = path.components(separatedBy: "/.git/worktrees/").first
+                    }
                 }
-                guard let head = try? String(contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-                return head.hasPrefix("ref: refs/heads/") ? String(head.dropFirst(16)) : String(head.prefix(7))
+                guard let head = try? String(contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else { return (nil, nil) }
+                return (head.hasPrefix("ref: refs/heads/") ? String(head.dropFirst(16)) : String(head.prefix(7)), worktree)
             }
             let up = d.deletingLastPathComponent()
-            if up.path == d.path { return nil }
+            if up.path == d.path { return (nil, nil) }
             d = up
         }
     }

@@ -489,4 +489,11 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--phos); }
    Goblin's minimize / maximize / close keys stand down (close comes back to show an armed KILL n) */
 body.mac #tabs { padding-left: 84px; }
 body.mac.fs #tabs { padding-left: 6px; }
+/* rail mode: the rail owns the top-left corner. Open, its keys stand together at the right of the
+   header, level with the window buttons (centred 20 px down). Folded, the rail is narrower than the
+   buttons, so it drops its divider rather than run it under them, and its keys start below them */
+body.mac.rail:not(.fs):not(.fold) #rail .rh { padding: 6px 6px 0 76px; }
+body.mac.rail:not(.fs):not(.fold) #rail .rs { order: -1; }
+body.mac.rail.fold:not(.fs) #rail { box-shadow: none; }
+body.mac.rail.fold:not(.fs) #rail .rh { padding: calc(var(--bar) + 4px) 0 4px; }
 body.mac #win [data-w="min"], body.mac #win [data-w="max"], body.mac #win [data-w="quit"]:not(.armed) { display: none; }

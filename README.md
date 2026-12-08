@@ -90,7 +90,7 @@ A second launch opens a tab in the running window. On macOS a folder also opens 
 | clear the screen | | ⌘K |
 | open link | Ctrl+click | ⌘-click |
 
-On macOS, Shift is optional with ⌘ (⌘⇧T works too), Option acts as Meta, and the window keeps the system's own close, minimize and zoom buttons.
+On macOS, Shift is optional with ⌘ (⌘⇧T works too), Option acts as Meta, and the window keeps the system's own close, minimize and zoom buttons. In rail mode those buttons sit in the rail's header: open, the rail's keys stand at its right; folded, they start below the buttons.
 
 ## Settings
 
@@ -112,6 +112,8 @@ One page, two hosts. `web/` is the whole interface (xterm.js, NAV, launcher, set
 
 - `src/`: the Windows host, C# with WinForms, WebView2 and ConPTY
 - `mac/`: the macOS host, Swift with AppKit, WKWebView and a PTY per tab
+
+Claude Code's token counts, agent tree and Remote Control state are read from its own files the same way on both (`src/ClaudeWatch.cs`, `mac/Sources/Goblin/ClaudeWatch.swift`): nothing is configured or injected into the session.
 
 ## License
 

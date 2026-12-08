@@ -6,14 +6,14 @@ final class Tab {
     let id: String
     var cwd = "", extra = "", here: String?, shell: Shell!, pty: Pty?
     var lastCpu: UInt64 = 0, lastCpuAt = Date()
-    var branch: String?, branchAt = Date.distantPast
+    var branch: String?, worktree: String?, branchAt = Date.distantPast
     var gen = 0             // identity of the live PTY: output/exit from an older one is dropped
     var inflight = 0        // chars posted to the page and not yet written by xterm
     var waiting: [() -> Void] = [] // reader resumptions held until the page catches up
     var carry = Data()      // the start of a UTF-8 sequence split across reads
     var ring = Data()       // recent output, replayed if the page is rebuilt
     var exitCode: Int32?
-    var tokens: Tokens?     // Claude Code token counts for this run, if one runs in the tab
+    var claude: ClaudeWatch? // Claude Code tokens, status and subagents for this run, if one runs in the tab
     var prof: String?       // the NAV profile it was launched from, if any
     var order: Int { Int(id.dropFirst()) ?? 0 }
     init(id: String) { self.id = id }
@@ -251,6 +251,9 @@ final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigati
         if let b = flag("webgl") { state.webGL = b }
         if let b = flag("usage") { state.usage = b }
         if let b = flag("tokens") { state.tokenCounts = b }
+        if let b = flag("agents") { state.agents = b }
+        if let b = flag("rail") { state.rail = b }
+        if let b = flag("railOpen") { state.railOpen = b }
         state.scrollback = Int(D("scrollback", 0, 200000, Double(state.scrollback)))
         if m.keys.contains("scheme") { state.scheme = name(m["scheme"]) ?? "DECK" }
         if m.keys.contains("accent") { state.accent = hex(m["accent"]) }
@@ -304,7 +307,7 @@ final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigati
         let look: [String: Any] = [
             "opacity": state.opacity, "backdrop": state.backdrop, "cursor": state.cursor, "blink": state.cursorBlink, "scrollback": state.scrollback,
             "scheme": state.scheme, "accent": state.accent ?? NSNull(), "ui": state.ui, "uiAccent": state.uiAccent ?? NSNull(),
-            "usage": state.usage, "tokens": state.tokenCounts, "schemes": state.schemes, "profiles": profiles, "presets": presets,
+            "usage": state.usage, "tokens": state.tokenCounts, "agents": state.agents, "rail": state.rail, "railOpen": state.railOpen, "schemes": state.schemes, "profiles": profiles, "presets": presets,
         ]
         let list = tabs.values.sorted { $0.order < $1.order }.map { t -> [String: Any] in
             ["id": t.id, "shell": t.shell.id, "cwd": t.cwd, "extra": t.extra, "prof": t.prof ?? NSNull(), "here": t.here ?? NSNull(),
@@ -396,8 +399,8 @@ final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigati
                         t.gen += 1; t.pty = nil; self.release(t, all: true)
                     }
                 })
-            t.pty = pty; t.tokens = Tokens(started: pty.started); t.lastCpu = 0; t.lastCpuAt = Date()
-            t.branch = Places.gitBranch(cwd); t.branchAt = Date()
+            t.pty = pty; t.claude = ClaudeWatch(started: pty.started); t.lastCpu = 0; t.lastCpuAt = Date()
+            (t.branch, t.worktree) = Places.gitBranch(cwd); t.branchAt = Date()
             state.lastShell = shell.id; state.touch(cwd); state.save()
             send(["type": "started", "id": id, "pid": Int(pty.pid), "cwd": cwd, "branch": t.branch ?? NSNull(), "cmd": cmd.display])
         } catch {
@@ -513,10 +516,14 @@ final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigati
                 let here = String(cString: buf)
                 if here != (t.here ?? t.cwd) { t.here = here; t.branchAt = .distantPast }
             }
-            if state.tokenCounts { t.tokens?.poll(pids) }
-            if now.timeIntervalSince(t.branchAt) > 10 { t.branch = Places.gitBranch(t.here ?? t.cwd); t.branchAt = now }
-            per[t.id] = ["cpu": cpu, "mem": mem, "procs": pids.count, "branch": t.branch ?? NSNull(), "here": t.here ?? NSNull(),
-                         "up": Int(now.timeIntervalSince(p.started) * 1000), "tok": state.tokenCounts ? (t.tokens?.snapshot() ?? NSNull()) : NSNull()]
+            let tk = state.tokenCounts, ag = state.agents
+            if tk || ag { t.claude?.poll(pids, agents: ag) }
+            if now.timeIntervalSince(t.branchAt) > 10 { (t.branch, t.worktree) = Places.gitBranch(t.here ?? t.cwd); t.branchAt = now }
+            var row: [String: Any] = ["cpu": cpu, "mem": mem, "procs": pids.count, "up": Int(now.timeIntervalSince(p.started) * 1000)]
+            row["branch"] = t.branch ?? NSNull(); row["wt"] = t.worktree ?? NSNull(); row["here"] = t.here ?? NSNull()
+            let tok: Any? = tk ? t.claude?.tokens() : nil, cc: Any? = ag ? t.claude?.agentTree() : nil, rc: Any? = tk || ag ? t.claude?.remote() : nil
+            row["tok"] = tok ?? NSNull(); row["cc"] = cc ?? NSNull(); row["rc"] = rc ?? NSNull()
+            per[t.id] = row
         }
         var app: UInt64 = 0, c: UInt64 = 0, f: UInt64 = 0
         if goblin_proc_usage(getpid(), &c, &f) == 0 { app += f }
