@@ -49,7 +49,8 @@
 
 <div id="launch" hidden>
   <div class="plate" id="launch-plate">
-    <span class="legend">LAUNCH</span>
+    <span class="legend" id="launch-legend">LAUNCH</span>
+    <div id="presets"></div>
     <div id="shells"></div>
     <div id="hist"></div>
     <div id="dirrow">
@@ -57,8 +58,22 @@
       <input id="args" spellcheck="false" autocomplete="off" placeholder="args">
     </div>
     <div id="ccopts"><button class="key tog" data-flag="--continue">CONTINUE</button><button class="key tog" data-flag="--resume">RESUME</button></div>
+    <div id="prof" hidden>
+      <div id="p-id">
+        <input id="p-emoji" spellcheck="false" autocomplete="off" maxlength="16" aria-label="Emoji">
+        <input id="p-name" spellcheck="false" autocomplete="off" maxlength="40" placeholder="name">
+      </div>
+      <div id="p-pal"></div>
+      <div id="p-look"></div>
+    </div>
     <ol id="places"></ol>
-    <div id="launch-keys"><button class="key go" id="go"><i class="g">&#xEA85;</i>LAUNCH</button></div>
+    <div id="launch-keys">
+      <button class="key" id="p-new"><i class="g">&#xEA60;</i>PROFILE</button>
+      <button class="key danger" id="p-del" hidden><i class="g">&#xEA81;</i><span>DELETE</span></button>
+      <span class="sp"></span>
+      <button class="key" id="p-cancel" hidden>CANCEL</button>
+      <button class="key go" id="go"><i class="g">&#xEA85;</i><span>LAUNCH</span></button>
+    </div>
   </div>
 </div>
 
@@ -86,7 +101,7 @@
     <div class="row"><label>CURSOR</label><div class="seg" id="s-cursor"><button class="key" data-v="bar">BAR</button><button class="key" data-v="block">BLOCK</button><button class="key" data-v="underline">UNDER</button></div><button class="key tog" id="s-blink">BLINK</button></div>
   </div>
   <div class="grp">
-    <h3>PROFILES</h3>
+    <h3>SHELLS</h3>
     <div id="s-profiles"></div>
   </div>
   <div class="grp">

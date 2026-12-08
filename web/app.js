@@ -32,17 +32,24 @@
   for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
   const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
   // appearance, as saved by the host (state.json); the settings drawer edits it live
-  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, profiles: {} };
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, profiles: {}, presets: [] };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
-  const schemeName = id => { const p = cfg.profiles[id]?.scheme; return SCHEMES[p] ? p : SCHEMES[cfg.scheme] ? cfg.scheme : 'DECK'; };
-  const accentOf = id => cfg.profiles[id]?.accent || cfg.accent || '';
+  // a look id is a shell id, or 'p:<id>' for a tab launched from a NAV profile: the profile's own
+  // scheme/accent first, then its shell's, then the default
+  const presetBy = id => typeof id === 'string' && id.startsWith('p:') ? cfg.presets.find(p => p.id === id.slice(2)) : null;
+  const schemeName = id => { const pr = presetBy(id); if (SCHEMES[pr?.scheme]) return pr.scheme; const p = cfg.profiles[pr ? pr.shell : id]?.scheme; return SCHEMES[p] ? p : SCHEMES[cfg.scheme] ? cfg.scheme : 'DECK'; };
+  const accentOf = id => { const pr = presetBy(id); return pr?.accent || cfg.profiles[pr ? pr.shell : id]?.accent || cfg.accent || ''; };
+  const presetOf = t => t?.prof ? cfg.presets.find(p => p.id === t.prof) : null;
+  const lookId = t => presetOf(t) ? 'p:' + t.prof : t.shell.Id;
+  // the tab's icon: its profile's emoji, else the shell glyph
+  const glyph = (t, cls = '') => { const e = presetOf(t)?.emoji; return e ? `<i class="emo ${cls}">${esc(e)}</i>` : `<i class="g ${cls}">${iconOf(t.shell)}</i>`; };
   // see-through: cells on the default background draw nothing and #view's tinted surface shows
-  function themeFor(t) { const s = SCHEMES[schemeName(t.shell.Id)]; return glass() ? { ...s, background: 'rgba(0,0,0,0)' } : s; }
+  function themeFor(t) { const s = SCHEMES[schemeName(lookId(t))]; return glass() ? { ...s, background: 'rgba(0,0,0,0)' } : s; }
   // the UI theme: a fixed scheme, or FOLLOW (the active tab's scheme; NAV uses the default one).
   // DECK keeps the hand-tuned tokens in deck.css; any other scheme derives them (:root.ui).
   const sat = h => { if (!/^#[0-9a-f]{6}$/i.test(h || '')) return 0; const n = parseInt(h.slice(1), 16), c = [n >> 16, n >> 8 & 255, n & 255]; return (Math.max(...c) - Math.min(...c)) / 255; };
-  const uiFollowId = () => tabs.get(active)?.shell.Id ?? '';
+  const uiFollowId = () => tabs.has(active) ? lookId(tabs.get(active)) : '';
   function uiLook() {
     const follow = cfg.ui === 'FOLLOW', id = uiFollowId();
     const name = follow ? schemeName(id) : SCHEMES[cfg.ui] ? cfg.ui : 'DECK';
@@ -123,16 +130,16 @@
   });
 
   // ------------------------------------------------------------------ tabs
-  function spawn(shellId, cwd, extra) {
+  function spawn(shellId, cwd, extra, prof) {
     const shell = shells.find(s => s.Id === shellId);
     if (!shell) return toast('no shell ' + shellId);
-    const t = newTab('t' + (++seq), shell, cwd, extra);
-    post('spawn', { id: t.id, shell: shellId, cwd, extra: t.extra, cols: t.term.cols, rows: t.term.rows });
+    const t = newTab('t' + (++seq), shell, cwd, extra, prof);
+    post('spawn', { id: t.id, shell: shellId, cwd, extra: t.extra, prof: t.prof, cols: t.term.cols, rows: t.term.rows });
     return t;
   }
 
-  function newTab(id, shell, cwd, extra) {
-    const t = { id, shell, cwd, extra: extra || '', status: 'starting', label: leaf(cwd), title: '', code: null, pid: 0, branch: '',
+  function newTab(id, shell, cwd, extra, prof) {
+    const t = { id, shell, cwd, extra: extra || '', prof: prof || null, status: 'starting', label: leaf(cwd), title: '', code: null, pid: 0, branch: '',
       tickBytes: 0, secBytes: 0, hist: 0, perSec: new Array(60).fill(0), lastOut: 0, lastIn: 0, live: false, liveSince: 0, attn: false, armUntil: 0, stats: null };
     t.el = document.createElement('div'); t.el.className = 'term'; $('#terms').append(t.el);
     tabs.set(id, t); order.push(id);
@@ -148,7 +155,7 @@
     const shell = shells.find(s => s.Id === r.shell);
     if (!shell) { post('close', { id: r.id }); return; }
     seq = Math.max(seq, +r.id.slice(1) || 0);
-    const t = newTab(r.id, shell, r.cwd, r.extra);
+    const t = newTab(r.id, shell, r.cwd, r.extra, r.prof);
     Object.assign(t, { status: r.running ? 'running' : 'exited', code: r.code ?? null, pid: r.pid, branch: r.branch || '', started: Date.now() });
     if (r.here) { t.here = r.here; relabel(); }
     const data = early.get(r.id); early.delete(r.id);
@@ -246,7 +253,7 @@
     const names = new Map();
     for (const id of order) {
       const t = tabs.get(id);
-      let n = t.shell.Kind === 'cc' && t.title && t.title !== 'Claude Code' ? t.title : leaf(where(t));
+      let n = presetOf(t)?.name || (t.shell.Kind === 'cc' && t.title && t.title !== 'Claude Code' ? t.title : leaf(where(t)));
       const k = n.toLowerCase(), c = (names.get(k) || 0) + 1; names.set(k, c);
       if (c > 1) n += ' ' + c;
       if (n !== t.label) { t.label = n; t.tabEl.querySelector('.nm').textContent = n; }
@@ -261,8 +268,8 @@
   function makeTabEl(t) {
     const b = document.createElement('button');
     b.className = 'tab'; b.dataset.id = t.id; b.title = t.cwd;
-    b.innerHTML = `<i class="g ic">${iconOf(t.shell)}</i><span class="nm">${esc(t.label)}</span><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
-    tint(b, t.shell.Id);
+    b.innerHTML = `${glyph(t, 'ic')}<span class="nm">${esc(t.label)}</span><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
+    tint(b, lookId(t));
     b.onclick = e => { if (e.target.closest('.x')) closeTab(t.id); else select(t.id); };
     b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } };
     b.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
@@ -338,7 +345,7 @@
     paint(t); post('restart', { id: t.id, cols: t.term.cols, rows: t.term.rows });
   }
 
-  const dup = t => t && spawn(t.shell.Id, where(t), t.extra.replace(/--(continue|resume)\b/g, '').trim());
+  const dup = t => t && spawn(t.shell.Id, where(t), t.extra.replace(/--(continue|resume)\b/g, '').trim(), t.prof);
 
   // only the visible tab is sized; hidden ones resize (and their TUI redraws) when shown.
   // During a drag-resize, refit at most every 90 ms: each fit reallocates the WebGL canvas.
@@ -417,9 +424,9 @@
   }
   function makeCard(t) {
     const c = document.createElement('div');
-    c.className = 'card plate'; tint(c, t.shell.Id);
+    c.className = 'card plate'; tint(c, lookId(t));
     c.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
-      <div class="top"><div class="head"><i class="g">${iconOf(t.shell)}</i><h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div><div class="title"></div></div>
+      <div class="top"><div class="head">${glyph(t)}<h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div><div class="title"></div></div>
       <pre></pre>
       <div class="stats"><div><label>CPU</label><b class="cpu">0%</b></div><div><label>MEM</label><b class="mem">0</b></div><div><label>PROC</label><b class="procs">0</b></div><div><label>UP</label><b class="up">0:00</b></div><div class="tk" hidden><label>TOK</label><b class="tok"></b></div>
         <svg viewBox="0 0 59 20" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
@@ -539,9 +546,9 @@
     const dir = $('#dir');
     L.preset = !!preset.dir;
     dir.value = preset.dir || timed()[0]?.p || home;
-    $('#args').value = ''; L.flag = ''; L.pristine = true;
+    $('#args').value = ''; L.flag = ''; L.pristine = true; L.edit = null;
     post('places'); post('reopen');
-    renderShells(); renderHistory(); onDir();
+    renderShells(); renderHistory(); renderPresets(); renderProf(); onDir();
     dir.focus(); dir.select();
   }
   function closeLaunch() {
@@ -558,20 +565,20 @@
   function renderHistory() {
     const box = $('#hist');
     const items = history.map((h, i) => ({ h, i, s: shells.find(s => s.Id === h.Shell) })).filter(x => x.s).slice(0, 6);
-    box.hidden = !items.length;
+    box.hidden = !items.length || !!L.edit;
     box.innerHTML = `<i class="g mark">${cp(0xEA82)}</i>` + items.map(({ h, i, s }) =>
-      `<button class="key" data-h="${i}" title="${esc(h.Cwd + (h.Extra ? '  ' + h.Extra : ''))}"><i class="g">${iconOf(s)}</i>${esc(leaf(h.Cwd))}<small>${h.T ? ago(Date.now() - h.T) : ''}</small></button>`).join('');
+      `<button class="key" data-h="${i}" title="${esc(h.Cwd + (h.Extra ? '  ' + h.Extra : ''))}">${glyph({ shell: s, prof: h.Prof })}${esc(leaf(h.Cwd))}<small>${h.T ? ago(Date.now() - h.T) : ''}</small></button>`).join('');
   }
   $('#hist').onclick = e => {
     const b = e.target.closest('[data-h]'); if (!b) return;
     const h = history[+b.dataset.h]; if (!h) return;
     $('#launch').hidden = true;
-    spawn(h.Shell, h.Cwd, h.Extra || '');
+    spawn(h.Shell, h.Cwd, h.Extra || '', h.Prof && cfg.presets.some(p => p.id === h.Prof) ? h.Prof : null);
   };
-  $('#shells').onclick = e => { const b = e.target.closest('[data-shell]'); if (b) { L.shell = b.dataset.shell; renderShells(); $('#dir').focus(); } };
+  $('#shells').onclick = e => { const b = e.target.closest('[data-shell]'); if (b) { L.shell = b.dataset.shell; renderShells(); if (L.edit) renderProf(); $('#dir').focus(); } };
   $('#ccopts').onclick = e => { const b = e.target.closest('[data-flag]'); if (b) { L.flag = L.flag === b.dataset.flag ? '' : b.dataset.flag; renderShells(); $('#dir').focus(); } };
-  $('#launch').onmousedown = e => { if (e.target.id === 'launch' && tabs.size) closeLaunch(); };
-  $('#go').onclick = () => launch();
+  $('#launch').onmousedown = e => { if (e.target.id === 'launch' && tabs.size && !L.edit) closeLaunch(); };
+  $('#go').onclick = () => L.edit ? saveProf() : launch();
 
   const pathish = q => /^[a-zA-Z]:|^\\\\|^~|[\\/]/.test(q);
   function expand(q) { q = q.replace(/\//g, '\\'); if (q.startsWith('~')) q = home + q.slice(1); return q; }
@@ -620,7 +627,12 @@
     $('#places .sel')?.scrollIntoView({ block: 'nearest' });
   }
   $('#places').onmousemove = e => { const li = e.target.closest('li'); if (li && +li.dataset.i !== L.sel) { L.sel = +li.dataset.i; for (const x of $('#places').children) x.classList.toggle('sel', x === li); } };
-  $('#places').onclick = e => { const li = e.target.closest('li'); if (li) { L.sel = +li.dataset.i; launch(); } };
+  $('#places').onclick = e => {
+    const li = e.target.closest('li'); if (!li) return;
+    L.sel = +li.dataset.i;
+    if (!L.edit) return launch();
+    $('#dir').value = L.list[L.sel]; L.pristine = false; L.sel = 0; onDir(); $('#dir').focus();
+  };
   $('#dir').oninput = () => { L.pristine = false; onDir(); };
   function launch() {
     const raw = $('#dir').value.trim();
@@ -629,16 +641,112 @@
     $('#launch').hidden = true;
     spawn(L.shell, path, extra);
   }
+
+  // ------------------------------------------------------------------ profiles
+  // A profile is a saved launch (shell + folder + args) with an emoji, a name and its own look.
+  // The launcher builds it: its shell, folder and args controls are the profile's, plus the
+  // emoji/name/look section; the chips at the top launch one in a click.
+  const EMOJI = ['👺', '🤖', '🧠', '🚀', '🛠️', '🧪', '🐍', '🦀', '🐳', '📦', '🌐', '🏠', '🎮', '🎨', '📷', '🎧', '⚡', '🔥', '🌙', '☕', '🐧', '💾', '🛰️', '🍄'];
+  const shellOf = id => shells.find(s => s.Id === id);
+  function renderPresets() {
+    const box = $('#presets'), list = cfg.presets;
+    box.hidden = !list.length || !!L.edit;
+    box.innerHTML = list.map(p => {
+      const s = shellOf(p.shell), acc = accentOf('p:' + p.id);
+      const icon = p.emoji ? `<i class="emo">${esc(p.emoji)}</i>` : `<i class="g">${s ? iconOf(s) : cp(0xEA85)}</i>`;
+      const tip = [s?.Label || p.shell, p.dir, p.args].filter(Boolean).join('   ');
+      return `<button class="key chip${s ? '' : ' gone'}" data-pr="${esc(p.id)}" title="${esc(tip)}"${acc ? ` style="--acc:${acc}"` : ''}>${icon}<b>${esc(p.name || leaf(p.dir || home))}</b><span class="ed g" title="Edit">${cp(0xEA73)}</span></button>`;
+    }).join('');
+  }
+  $('#presets').onclick = e => {
+    const b = e.target.closest('[data-pr]'); if (!b) return;
+    const p = cfg.presets.find(x => x.id === b.dataset.pr); if (!p) return;
+    if (e.target.closest('.ed')) return editProf(p);
+    if (!shellOf(p.shell)) return toast('no shell ' + p.shell);
+    $('#launch').hidden = true;
+    spawn(p.shell, p.dir || home, p.args || '', p.id);
+  };
+  $('#presets').oncontextmenu = e => { const b = e.target.closest('[data-pr]'); if (b) { e.preventDefault(); const p = cfg.presets.find(x => x.id === b.dataset.pr); if (p) editProf(p); } };
+
+  // the profile section of the launcher; L.edit holds what isn't in the launcher's own controls
+  function startProf(p) {
+    L.edit = { id: p?.id || null, emoji: p?.emoji || '', name: p?.name || '', scheme: p?.scheme || null, accent: p?.accent || null, delArm: 0 };
+    $('#p-emoji').value = L.edit.emoji; $('#p-name').value = L.edit.name;
+    renderPresets(); renderProf();
+    $('#p-name').focus();
+  }
+  function editProf(p) {
+    if (shellOf(p.shell)) L.shell = p.shell;
+    let args = p.args || ''; L.flag = '';
+    if (p.shell === 'cc') { const m = args.match(/(^|\s)(--continue|--resume)(?=\s|$)/); if (m) { L.flag = m[2]; args = args.replace(m[0], ' ').trim(); } }
+    $('#dir').value = p.dir || home; $('#args').value = args;
+    L.pristine = true; L.preset = true; L.sel = 0;
+    renderShells(); onDir(); startProf(p);
+  }
+  function endProf() { L.edit = null; renderPresets(); renderProf(); $('#dir').focus(); }
+  function renderProf() {
+    const on = !!L.edit, E = L.edit;
+    $('#prof').hidden = !on; renderHistory();
+    $('#launch-legend').textContent = on ? (E.id ? 'EDIT PROFILE' : 'NEW PROFILE') : 'LAUNCH';
+    $('#launch-plate').classList.toggle('profiling', on);
+    $('#p-new').hidden = on; $('#p-cancel').hidden = !on; $('#p-del').hidden = !on || !E.id;
+    $('#go span').textContent = on ? 'SAVE' : 'LAUNCH';
+    if (!on) return;
+    $('#p-del span').textContent = E.delArm > now() ? 'DELETE?' : 'DELETE';
+    $('#p-pal').innerHTML = EMOJI.map(x => `<button class="emo${x === E.emoji ? ' on' : ''}" data-e="${x}">${x}</button>`).join('');
+    const tiles = [[null, 'SHELL', schemeName(L.shell)], ...Object.keys(SCHEMES).map(n => [n, n, n])];
+    $('#p-look').innerHTML = editor('prof', tiles, SCHEMES[E.scheme] ? E.scheme : null, E.accent);
+  }
+  $('#p-new').onclick = () => startProf(null);
+  $('#p-cancel').onclick = () => endProf();
+  $('#p-emoji').oninput = e => { L.edit.emoji = e.target.value.trim(); renderProf(); };
+  $('#p-name').oninput = e => { L.edit.name = e.target.value; };
+  $('#prof').onclick = e => {
+    const b = e.target.closest('button'); if (!b || !L.edit) return;
+    if (b.dataset.e !== undefined) { L.edit.emoji = L.edit.emoji === b.dataset.e ? '' : b.dataset.e; $('#p-emoji').value = L.edit.emoji; }
+    else if (b.dataset.s !== undefined) L.edit.scheme = b.dataset.s || null;
+    else if (b.dataset.a !== undefined) L.edit.accent = b.dataset.a || null;
+    else return;
+    renderProf();
+  };
+  $('#p-del').onclick = () => {
+    const E = L.edit; if (!E?.id) return;
+    if (E.delArm < now()) { E.delArm = now() + 2200; renderProf(); setTimeout(() => L.edit === E && renderProf(), 2300); return; }
+    cfg.presets = cfg.presets.filter(p => p.id !== E.id);
+    profsChanged(); endProf();
+  };
+  function saveProf() {
+    const E = L.edit; if (!E) return;
+    if (!shellOf(L.shell)) return toast('no shell ' + L.shell);
+    const raw = $('#dir').value.trim();
+    const dir = L.list[L.sel] || (raw ? expand(raw) : home);
+    const args = [L.shell === 'cc' ? L.flag : '', $('#args').value.trim()].filter(Boolean).join(' ');
+    const p = { id: E.id || 'p' + Date.now().toString(36), name: E.name.trim() || leaf(dir), emoji: E.emoji, shell: L.shell, dir, args, scheme: E.scheme, accent: E.accent };
+    const i = cfg.presets.findIndex(x => x.id === p.id);
+    if (i >= 0) cfg.presets[i] = p; else cfg.presets.push(p);
+    profsChanged(); endProf();
+  }
+  // tabs launched from a profile follow its edits (and fall back to their shell when it's deleted)
+  function profsChanged() {
+    save();
+    for (const t of tabs.values()) {
+      if (!t.prof) continue;
+      t.tabEl.querySelector('.ic').outerHTML = glyph(t, 'ic');
+      if (t.card) { t.card.remove(); t.card = null; }
+    }
+    relabel(); applyLook();
+    if (active === 'nav') { buildCards(); nav(); }
+  }
   $('#launch').onkeydown = e => {
     const k = e.key;
-    if (k === 'Escape') { e.preventDefault(); if (tabs.size) closeLaunch(); else $('#dir').select(); return; }
-    if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const s = shells[+e.code.slice(5) - 1]; if (s) { L.shell = s.Id; renderShells(); } e.preventDefault(); return; }
+    if (k === 'Escape') { e.preventDefault(); if (L.edit) endProf(); else if (tabs.size) closeLaunch(); else $('#dir').select(); return; }
+    if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const s = shells[+e.code.slice(5) - 1]; if (s) { L.shell = s.Id; renderShells(); if (L.edit) renderProf(); } e.preventDefault(); return; }
     if (k === 'ArrowDown' || k === 'ArrowUp') {
       e.preventDefault(); if (!L.list.length) return;
       L.sel = (L.sel + (k === 'ArrowDown' ? 1 : -1) + L.list.length) % L.list.length; renderPlaces(); return;
     }
     if (k === 'Tab' && e.target.id === 'dir' && L.list[L.sel]) { e.preventDefault(); L.pristine = false; $('#dir').value = L.list[L.sel].replace(/\\?$/, '\\'); onDir(); return; }
-    if (k === 'Enter') { e.preventDefault(); launch(); return; }
+    if (k === 'Enter') { e.preventDefault(); L.edit ? saveProf() : launch(); return; }
     if (globalKey(e)) e.preventDefault();
   };
 
@@ -654,7 +762,7 @@
     if (o.lineHeight !== lineHeight) o.lineHeight = lineHeight;
     // the GL atlas is built for one background mode: remake it when transparency flips
     if (flip && t.gl) { detachGL(t); attachGL(t); }
-    tint(t.tabEl, t.shell.Id); if (t.card) tint(t.card, t.shell.Id);
+    tint(t.tabEl, lookId(t)); if (t.card) tint(t.card, lookId(t));
   }
   function applyLook() {
     root.setProperty('--alpha', cfg.opacity);
@@ -671,7 +779,7 @@
     cancelAnimationFrame(chromeFrame);
     chromeFrame = requestAnimationFrame(() => {
       const t = tabs.get(active);
-      root.setProperty('--view', t ? SCHEMES[schemeName(t.shell.Id)].background : 'var(--plate)');
+      root.setProperty('--view', t ? SCHEMES[schemeName(lookId(t))].background : 'var(--plate)');
       const chip = t ? t.tabEl : $('#nav-tab'), bar = $('#bar').getBoundingClientRect();
       let { left, right } = chip.getBoundingClientRect();
       if (t) { const r = $('#tab-list').getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right); }

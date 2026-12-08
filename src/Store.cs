@@ -9,7 +9,9 @@ namespace Goblin
 {
     sealed class RootDir { public string Path { get; set; } public int Depth { get; set; } = 1; }
     sealed class Profile { public string Scheme { get; set; } public string Accent { get; set; } }
-    sealed class HistItem { public string Shell { get; set; } public string Cwd { get; set; } public string Extra { get; set; } public long T { get; set; } }
+    sealed class HistItem { public string Shell { get; set; } public string Cwd { get; set; } public string Extra { get; set; } public string Prof { get; set; } public long T { get; set; } }
+    // a saved launch: shell + folder + args, shown on NAV as a chip with its emoji and name; its own scheme/accent override the shell's
+    sealed class Preset { public string Id { get; set; } public string Name { get; set; } public string Emoji { get; set; } public string Shell { get; set; } public string Dir { get; set; } public string Args { get; set; } public string Scheme { get; set; } public string Accent { get; set; } }
 
     sealed class State
     {
@@ -37,6 +39,7 @@ namespace Goblin
         public bool Usage { get; set; } = true;        // plan usage readout (~/.claude.json)
         public bool TokenCounts { get; set; } = true;  // per-tab Claude token counts (transcripts)
         public Dictionary<string, Profile> Profiles { get; set; } = new Dictionary<string, Profile>();
+        public List<Preset> Presets { get; set; } = new List<Preset>();
         public Dictionary<string, Dictionary<string, string>> Schemes { get; set; } = new Dictionary<string, Dictionary<string, string>>();
 
         // GOBLIN_PROFILE=x gives a separate window, state and webview profile (testing beside the daily one)

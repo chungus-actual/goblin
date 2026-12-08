@@ -27,6 +27,7 @@ namespace Goblin
         public readonly StringBuilder Ring = new StringBuilder(); // recent output, replayed if the page is rebuilt
         public int? ExitCode;
         public Tokens Tokens;  // Claude Code token counts for this run, if one runs in the tab
+        public string Prof;    // the NAV profile it was launched from, if any
         public int Order => int.TryParse(Id.Substring(1), out var n) ? n : 0;
     }
 
@@ -238,8 +239,8 @@ namespace Goblin
                 case "ready": pageReady = true; SendInit(); statsTimer.Start(); break;
                 case "places": SendPlaces(); break;
                 case "dirs": SendDirs(S(m, "path")); break;
-                case "spawn": Spawn(id, S(m, "shell"), S(m, "cwd"), S(m, "extra"), N(m, "cols"), N(m, "rows")); break;
-                case "restart": if (tab != null) { Kill(tab); Spawn(id, tab.Shell.Id, tab.Cwd, tab.Extra, N(m, "cols"), N(m, "rows")); } break;
+                case "spawn": Spawn(id, S(m, "shell"), S(m, "cwd"), S(m, "extra"), N(m, "cols"), N(m, "rows"), S(m, "prof")); break;
+                case "restart": if (tab != null) { Kill(tab); Spawn(id, tab.Shell.Id, tab.Cwd, tab.Extra, N(m, "cols"), N(m, "rows"), tab.Prof); } break;
                 case "input": tab?.Pty?.Write(S(m, "data") ?? ""); break;
                 case "resize": tab?.Pty?.Resize(N(m, "cols"), N(m, "rows")); break;
                 case "ack": if (tab != null && m.TryGetValue("n", out var n)) { long v = Convert.ToInt64(n); if (Interlocked.Add(ref tab.Inflight, -v) < 0) Interlocked.Exchange(ref tab.Inflight, 0); } break;
@@ -307,6 +308,16 @@ namespace Goblin
                     }
                 state.Profiles = next;
             }
+            if (m.TryGetValue("presets", out var ps) && ps is System.Collections.IEnumerable pl && !(ps is string))
+            {
+                string Str(Dictionary<string, object> p, string k, int max) => p.TryGetValue(k, out var v) && v is string s && s.Trim().Length > 0 ? (s.Trim().Length <= max ? s.Trim() : s.Trim().Substring(0, max)) : null;
+                var next = new List<Preset>();
+                foreach (var o in pl)
+                    if (o is Dictionary<string, object> p && Str(p, "id", 24) is string pid && System.Text.RegularExpressions.Regex.IsMatch(pid, "^[a-z0-9]+$") && Str(p, "shell", 64) is string sh && next.Count < 40)
+                        next.Add(new Preset { Id = pid, Shell = sh, Name = Str(p, "name", 40), Emoji = Str(p, "emoji", 16), Dir = Str(p, "dir", 1024), Args = Str(p, "args", 1024),
+                            Scheme = p.TryGetValue("scheme", out var s2) ? Name(s2) : null, Accent = p.TryGetValue("accent", out var a2) ? Hex(a2) : null });
+                state.Presets = next;
+            }
             state.Save();
             ApplyGlass();
         }
@@ -328,6 +339,7 @@ namespace Goblin
                     opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
                     scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, tokens = state.TokenCounts, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
                     profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
+                    presets = (state.Presets ?? new List<Preset>()).Select(p => new { id = p.Id, name = p.Name, emoji = p.Emoji, shell = p.Shell, dir = p.Dir, args = p.Args, scheme = p.Scheme, accent = p.Accent }).ToList(),
                 },
                 lastShell = state.LastShell,
                 home,
@@ -337,7 +349,7 @@ namespace Goblin
                 active = activeId,
                 tabs = tabs.Values.OrderBy(t => t.Order).Select(t => new
                 {
-                    id = t.Id, shell = t.Shell?.Id, cwd = t.Cwd, extra = t.Extra ?? "", here = t.Here, branch = t.Branch,
+                    id = t.Id, shell = t.Shell?.Id, cwd = t.Cwd, extra = t.Extra ?? "", prof = t.Prof, here = t.Here, branch = t.Branch,
                     pid = t.Pty?.Pid ?? 0, code = t.ExitCode, running = t.Pty != null,
                 }).ToList(),
             });
@@ -353,8 +365,8 @@ namespace Goblin
         void Remember(Tab t)
         {
             if (t?.Shell == null) return;
-            state.History.RemoveAll(h => h.Shell == t.Shell.Id && string.Equals(h.Cwd, t.Cwd, StringComparison.OrdinalIgnoreCase) && (h.Extra ?? "") == (t.Extra ?? ""));
-            state.History.Insert(0, new HistItem { Shell = t.Shell.Id, Cwd = t.Cwd, Extra = t.Extra ?? "", T = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds });
+            state.History.RemoveAll(h => h.Shell == t.Shell.Id && string.Equals(h.Cwd, t.Cwd, StringComparison.OrdinalIgnoreCase) && (h.Extra ?? "") == (t.Extra ?? "") && h.Prof == t.Prof);
+            state.History.Insert(0, new HistItem { Shell = t.Shell.Id, Cwd = t.Cwd, Extra = t.Extra ?? "", Prof = t.Prof, T = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds });
             if (state.History.Count > 12) state.History.RemoveRange(12, state.History.Count - 12);
         }
 
@@ -412,7 +424,7 @@ namespace Goblin
         }
 
         // ---------------------------------------------------------------- tabs
-        void Spawn(string id, string shellId, string cwd, string extra, short cols, short rows)
+        void Spawn(string id, string shellId, string cwd, string extra, short cols, short rows, string prof)
         {
             var shell = shells.FirstOrDefault(s => s.Id == shellId);
             if (string.IsNullOrEmpty(id) || shell == null) { Send(new { type = "error", id, msg = "unknown shell" }); return; }
@@ -420,7 +432,7 @@ namespace Goblin
             try { cwd = Path.GetFullPath(Environment.ExpandEnvironmentVariables(cwd)); } catch { }
             if (!Directory.Exists(cwd)) { Send(new { type = "error", id, msg = "no such folder: " + cwd }); return; }
             if (!tabs.TryGetValue(id, out var tab)) tabs[id] = tab = new Tab { Id = id };
-            tab.Shell = shell; tab.Cwd = cwd; tab.Extra = extra; tab.Here = null; tab.ExitCode = null; tab.Ring.Clear();
+            tab.Shell = shell; tab.Cwd = cwd; tab.Extra = extra; tab.Prof = prof; tab.Here = null; tab.ExitCode = null; tab.Ring.Clear();
             var gen = new object();
             tab.Gen = gen; Interlocked.Exchange(ref tab.Inflight, 0);
             lock (outLock) pending.Remove(id);

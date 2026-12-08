@@ -198,7 +198,7 @@ body.at-nav #view { background: var(--bg-a); }
 #dirrow input { height: 40px; padding: 0 12px; border: 1px solid var(--stroke-hi); background: var(--plate); }
 #dirrow input:focus { border-color: var(--ink-2); }
 #args { font-size: 12px; }
-#args::placeholder { color: var(--ink-3); font-family: 'Barlow'; font-weight: 700; letter-spacing: .18em; font-size: 10px; }
+#args::placeholder, #p-name::placeholder { color: var(--ink-3); font-family: 'Barlow'; font-weight: 700; letter-spacing: .18em; font-size: 10px; }
 #ccopts { display: flex; gap: 6px; }
 #places { list-style: none; max-height: 46vh; overflow-y: auto; display: grid; align-content: start; }
 #places li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: baseline; padding: 7px 12px; color: var(--ink-2); }
@@ -210,7 +210,34 @@ body.at-nav #view { background: var(--bg-a); }
 #places li:hover { background: var(--plate-2); }
 #places li.sel { background: var(--ink); }
 #places li.sel b, #places li.sel span, #places li.sel time, #places li.sel em { color: var(--bg); border-color: var(--bg); }
-#launch-keys { display: flex; justify-content: flex-end; }
+#launch-keys { display: flex; gap: 6px; }
+#launch-keys .sp { flex: 1; }
+
+/* profiles: chips launch, the launcher's own controls build one */
+.emo { font-family: 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif; font-style: normal; font-weight: 400; letter-spacing: 0; line-height: 1; }
+.tab .emo { font-size: 13px; }
+.card .head .emo { font-size: 16px; align-self: center; }
+#hist .key .emo { font-size: 13px; }
+#presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { height: 34px; gap: 9px; padding: 0 8px 0 11px; letter-spacing: .1em; }
+.chip .g { font-size: 15px; color: var(--acc, var(--ink-3)); }
+.chip .emo { font-size: 16px; }
+.chip .ed { font-size: 12px; color: var(--ink-3); padding: 3px; visibility: hidden; }
+.chip:hover .ed { visibility: visible; }
+.chip .ed:hover { color: var(--ink); background: var(--plate-2); }
+.chip.gone { opacity: .45; }
+#prof { display: grid; gap: 10px; padding: 12px; background: var(--plate-2); }
+#p-id { display: grid; grid-template-columns: 56px 1fr; gap: 6px; }
+#p-id input { height: 40px; padding: 0 12px; border: 1px solid var(--stroke-hi); background: var(--plate); min-width: 0; }
+#p-id input:focus { border-color: var(--ink-2); }
+#p-emoji { font: 400 20px/1 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif; text-align: center; padding: 0 !important; }
+#p-pal { display: flex; flex-wrap: wrap; gap: 2px; }
+#p-pal button { width: 30px; height: 30px; display: grid; place-items: center; font-size: 17px; }
+#p-pal button:hover { background: var(--plate); }
+#p-pal button.on { outline: 2px solid var(--ink); outline-offset: -2px; }
+#p-look .edit { padding: 0; margin: 0; background: none; }
+#p-look .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#launch-plate.profiling #places { max-height: 22vh; }
 .key.go { color: var(--ink); }
 
 /* ---------------------------------------------------------------- see-through NAV */
