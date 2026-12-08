@@ -79,6 +79,9 @@ input { font: 400 14px/1 'JBM', monospace; color: var(--ink); background: none; 
 .tab.nav .g { font-size: 15px; }
 .tab .count { font: 700 11px/1 'JBM'; color: var(--phos); letter-spacing: 0; }
 .tab .count:empty { display: none; }
+.tab .ag { font: 700 10px/1 'JBM'; color: var(--phos); letter-spacing: 0; }
+.tab .ag:not(:empty)::before { content: "\EB08";font: 400 10px/1 'Sym'; margin-right: 2px; }
+.tab .ag:empty { display: none; }
 .tab .num { font: 400 10px/1 'JBM'; color: var(--ink-3); letter-spacing: 0; }
 .add { width: 30px; height: 28px; display: grid; place-items: center; color: var(--ink-3); font-size: 13px; }
 .add:hover { color: var(--ink); }
@@ -152,7 +155,7 @@ body.at-nav #view { background: var(--bg-a); }
 .acts .key .g { font-size: 11px; }
 #cards { display: grid; gap: 24px 18px; min-height: 0; padding-top: 8px; }
 #cards:empty { background: var(--hatch); }
-.card { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 10px; padding: 22px 16px 14px; min-height: 0; min-width: 0; }
+.card { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 10px; padding: 22px 16px 14px; min-height: 0; min-width: 0; container-type: inline-size; }
 .card:hover::before { background: var(--ink-2); }
 .card.on::before { background: var(--ink); }
 .card.live::before { background: var(--phos-d); }
@@ -166,6 +169,37 @@ body.at-nav #view { background: var(--bg-a); }
 .card .head .path { font: 400 11px/1 'JBM'; letter-spacing: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; flex: 1; min-width: 0; }
 .card .head .br { font: 400 11px/1 'JBM'; letter-spacing: 0; color: var(--ink-2); white-space: nowrap; }
 .card .head .br:not(:empty)::before { content: "\E725 "; font-family: 'Sym'; }
+.card .head .br.wt:not(:empty)::before, #f-branch.wt:not(:empty)::before { content: "\EA63  "; font-family: 'Sym'; }
+.card .head .br.wt { color: var(--phos); }
+
+/* a Claude tab's subagents: one row each, children indented under their parent agent */
+.card .agents { display: grid; gap: 1px; min-width: 0; }
+.card .agents .ah { display: flex; gap: 10px; align-items: baseline; height: 15px; }
+.card .agents .ah b { font: 700 9px/1 'Barlow'; letter-spacing: .22em; color: var(--ink-3); }
+.card .agents .ah .sum { font: 400 10.5px/1 'JBM'; letter-spacing: 0; color: var(--ink-2); }
+.card .agents .ah .ss { margin-left: auto; font: 400 10.5px/1 'JBM'; letter-spacing: 0; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .agents .rows { display: grid; }
+.card .ag { display: grid; grid-template-columns: 7px minmax(0, 1.2fr) minmax(0, .7fr) minmax(0, .9fr) minmax(0, 1.5fr) 42px 52px; gap: 10px; align-items: center; height: 17px;
+  font: 400 11px/1 'JBM'; letter-spacing: 0; color: var(--ink-3); }
+.card .ag > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .ag .ds { color: var(--ink-2); padding-left: calc(var(--d, 0) * 14px); }
+.card .ag.kid .ds::before { content: "\2514"; color: var(--ink-3); margin-right: 6px; }
+.card .ag .wb:not(:empty)::before { content: "\EA63 "; font-family: 'Sym'; }
+.card .ag .tk, .card .ag .tm { text-align: right; }
+.card .ag .dot { width: 7px; height: 7px; border: 1px solid var(--ink-3); }
+.card .ag.run .dot { background: var(--phos); border-color: var(--phos); animation: blip 1s steps(2, jump-none) infinite; }
+.card .ag.run .ds { color: var(--ink); }
+.card .ag.run .wb, .card .ag.run .tl { color: var(--ink-2); }
+.card .ag.quiet .dot { border-color: var(--phos-d); }
+.card .ag.done .dot { background: var(--ink-3); }
+.card .ag.gone .dot { background: var(--hatch); }
+.card .ag[data-wt] { cursor: pointer; }
+.card .ag[data-wt]:hover { background: var(--plate-2); }
+.card .ag.more { display: block; color: var(--ink-3); font-size: 10.5px; padding-left: 17px; }
+@container (max-width: 560px) {
+  .card .ag { grid-template-columns: 7px minmax(0, 1.4fr) minmax(0, 1fr) 42px 52px; }
+  .card .ag .ty, .card .ag .tl { display: none; }
+}
 .card .title { font: 400 11px/1.2 'JBM'; letter-spacing: 0; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card pre { font: 400 11.5px/1.35 var(--mono); letter-spacing: 0; color: var(--ink-2); overflow: hidden; min-height: 0; background: var(--bg); padding: 8px 10px; border: 1px solid var(--stroke); display: flex; flex-direction: column; justify-content: flex-end; white-space: pre; }
 .card.live pre { color: var(--ink); }

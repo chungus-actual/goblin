@@ -14,9 +14,10 @@ A frameless terminal for Windows and macOS. Tabs live in the title bar, and a NA
 - xterm.js with WebGL, Nerd Font glyphs and clickable links
 - NAV overview: a live preview card per tab with CPU, memory, process count and output activity; tabs that went quiet while you were away are marked READY
 - Claude Code token counts per tab (input, output, cache, context), read from Claude Code's own session files, so they work with any provider: a plan, an API key, Bedrock or Vertex
+- Claude Code agents per tab: the session's status and a tree of its subagents (what each was asked, its model, the git worktree it works in, its latest tool call and tokens), read from the same session files; running agents are counted on the tab, and clicking an agent's row opens a tab in its worktree
 - Launcher with recent folders, path completion and one-click reopen of closed tabs
 - Profiles: save a shell, folder and args from the launcher with an emoji, a name and their own color scheme and accent; each one is a chip in the launcher, and its tabs carry the emoji and name
-- Each tab follows the folder its prompt is in and shows its git branch (OSC 7 / OSC 9;9 on Windows; on macOS the folder is read from the shell itself)
+- Each tab follows the folder its prompt is in and shows its git branch, marked when the folder is a linked worktree (OSC 7 / OSC 9;9 on Windows; on macOS the folder is read from the shell itself)
 - Settings drawer: window opacity with a backdrop (clear, blur or Mica on Windows; clear, blur or vibrant on macOS), font, cursor, a color scheme and accent per shell, renderer and scrollback
 - Closing a tab ends everything it started (a job object on Windows, the tab's session on macOS)
 - Shells run in the host process, so if the web view crashes the page is rebuilt with every tab and its recent output

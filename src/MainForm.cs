@@ -21,12 +21,12 @@ namespace Goblin
     sealed class Tab
     {
         public string Id, Cwd, Extra, Here; public Shell Shell; public Pty Pty;
-        public long LastCpu; public DateTime LastCpuAt; public string Branch; public DateTime BranchAt;
+        public long LastCpu; public DateTime LastCpuAt; public string Branch, Worktree; public DateTime BranchAt;
         public object Gen;     // identity of the live PTY: output/exit from an older one is dropped
         public long Inflight;  // chars posted to the page and not yet written by xterm
         public readonly StringBuilder Ring = new StringBuilder(); // recent output, replayed if the page is rebuilt
         public int? ExitCode;
-        public Tokens Tokens;  // Claude Code token counts for this run, if one runs in the tab
+        public ClaudeWatch Claude; // Claude Code tokens, status and subagents for this run, if one runs in the tab
         public string Prof;    // the NAV profile it was launched from, if any
         public int Order => int.TryParse(Id.Substring(1), out var n) ? n : 0;
     }
@@ -292,6 +292,7 @@ namespace Goblin
             if (m.TryGetValue("webgl", out var gl) && gl is bool b2) state.WebGL = b2;
             if (m.TryGetValue("usage", out var us) && us is bool b3) state.Usage = b3;
             if (m.TryGetValue("tokens", out var tk) && tk is bool b4) state.TokenCounts = b4;
+            if (m.TryGetValue("agents", out var ag) && ag is bool b5) state.Agents = b5;
             state.Scrollback = (int)D("scrollback", 0, 200000, state.Scrollback);
             if (m.TryGetValue("scheme", out var sc)) state.Scheme = Name(sc) ?? "DECK";
             if (m.ContainsKey("accent")) state.Accent = Hex(m["accent"]);
@@ -337,7 +338,7 @@ namespace Goblin
                 look = new
                 {
                     opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
-                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, tokens = state.TokenCounts, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
+                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, tokens = state.TokenCounts, agents = state.Agents, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
                     profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
                     presets = (state.Presets ?? new List<Preset>()).Select(p => new { id = p.Id, name = p.Name, emoji = p.Emoji, shell = p.Shell, dir = p.Dir, args = p.Args, scheme = p.Scheme, accent = p.Accent }).ToList(),
                 },
@@ -446,8 +447,8 @@ namespace Goblin
                         Flush(); tab.ExitCode = code; Send(new { type = "exit", id, code });
                         tab.Gen = null; var p = tab.Pty; tab.Pty = null; p?.Dispose();
                     })));
-                tab.Pty = pty; tab.Tokens = new Tokens(pty.Started); tab.LastCpu = 0; tab.LastCpuAt = DateTime.UtcNow;
-                tab.Branch = Places.GitBranch(cwd); tab.BranchAt = DateTime.UtcNow;
+                tab.Pty = pty; tab.Claude = new ClaudeWatch(pty.Started); tab.LastCpu = 0; tab.LastCpuAt = DateTime.UtcNow;
+                tab.Branch = Places.GitBranch(cwd, out tab.Worktree); tab.BranchAt = DateTime.UtcNow;
                 state.LastShell = shell.Id; state.Touch(cwd); state.Save();
                 Send(new { type = "started", id, pid = pty.Pid, cwd, branch = tab.Branch, cmd = Shells.CommandLine(shell, cwd, extra) });
             }
@@ -535,9 +536,10 @@ namespace Goblin
                 }
                 var pids = Native.JobPids(t.Pty.Job);
                 long mem = pids.Sum(pid => Native.PrivateBytes(pid));
-                if (state.TokenCounts) t.Tokens?.Poll(pids);
-                if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Here ?? t.Cwd); t.BranchAt = now; }
-                per[t.Id] = new { cpu, mem, procs, branch = t.Branch, up = (long)(now - t.Pty.Started).TotalMilliseconds, tok = state.TokenCounts ? t.Tokens?.Snapshot() : null };
+                bool tk = state.TokenCounts, ag = state.Agents;
+                if (tk || ag) t.Claude?.Poll(pids, ag);
+                if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Here ?? t.Cwd, out t.Worktree); t.BranchAt = now; }
+                per[t.Id] = new { cpu, mem, procs, branch = t.Branch, wt = t.Worktree, up = (long)(now - t.Pty.Started).TotalMilliseconds, tok = tk ? t.Claude?.Tokens() : null, cc = ag ? t.Claude?.Agents() : null };
             }
             long app = Native.PrivateBytes(SelfPid);
             try { foreach (var p in core.Environment.GetProcessInfos()) app += Native.PrivateBytes(p.ProcessId); } catch { }

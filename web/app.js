@@ -36,7 +36,7 @@
   for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
   const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
   // appearance, as saved by the host (state.json); the settings drawer edits it live
-  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, profiles: {}, presets: [] };
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, agents: true, profiles: {}, presets: [] };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
   // a look id is a shell id, or 'p:<id>' for a tab launched from a NAV profile: the profile's own
@@ -73,6 +73,8 @@
     if (!t.ackTimer) t.ackTimer = setTimeout(() => { t.ackTimer = 0; if (tabs.has(t.id)) post('ack', { id: t.id, n: t.ackN }); t.ackN = 0; }, 16);
   }
   function markReady(t) { if (!t.attn) { t.attn = true; t.readyAt = now(); } }
+  // READY (went quiet while unseen) or a Claude session waiting on the user (a permission or a question)
+  const wants = t => (t.attn && !t.live) || t.waiting;
   // a tab worth a second press before closing: streaming, or a Claude session still running
   const precious = t => t.live || (t.shell.Kind === 'cc' && t.status === 'running');
   const cleanTitle = s => (s || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
@@ -288,7 +290,7 @@
   function makeTabEl(t) {
     const b = document.createElement('button');
     b.className = 'tab'; b.dataset.id = t.id; b.title = t.cwd;
-    b.innerHTML = `${glyph(t, 'ic')}<span class="nm">${esc(t.label)}</span><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
+    b.innerHTML = `${glyph(t, 'ic')}<span class="nm">${esc(t.label)}</span><b class="ag"></b><i class="st"></i><span class="x g">${cp(0xEA76)}</span>`;
     tint(b, lookId(t));
     b.onclick = e => { if (e.target.closest('.x')) closeTab(t.id); else select(t.id); };
     b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } };
@@ -300,7 +302,7 @@
     const b = t.tabEl; if (!b) return;
     b.classList.toggle('on', active === t.id);
     b.classList.toggle('live', t.live);
-    b.classList.toggle('attn', t.attn && !t.live);
+    b.classList.toggle('attn', wants(t));
     b.classList.toggle('dead', t.status === 'exited');
     b.classList.toggle('arm', t.armUntil > now());
     if (active === t.id) { foot(); exitbar(); }
@@ -311,7 +313,7 @@
   function summary() {
     let live = 0; for (const t of tabs.values()) if (t.live) live++;
     $('#nav-tab .count').textContent = live || '';
-    let attn = 0; for (const t of tabs.values()) if (t.attn && !t.live) attn++;
+    let attn = 0; for (const t of tabs.values()) if (wants(t)) attn++;
     const st = live ? 1 : attn ? 2 : 0;
     if (st !== progressState) { progressState = st; post('progress', { state: st }); }
   }
@@ -409,8 +411,9 @@
     const t = tabs.get(active); if (!t) return;
     $('#f-path').textContent = where(t);
     $('#f-branch').textContent = t.branch || '';
-    const s = t.stats;
-    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : '', s?.tok ? tokText(tokSum(s.tok)) + ' TOK' : ''].filter(Boolean).join('   ');
+    const s = t.stats, k = agentCounts(t);
+    $('#f-branch').classList.toggle('wt', !!t.wt); $('#f-branch').title = t.wt ? 'worktree of ' + t.wt : '';
+    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : '', s?.tok ? tokText(tokSum(s.tok)) + ' TOK' : '', k.n ? `${k.run}/${k.n} AGENTS` : ''].filter(Boolean).join('   ');
   }
   function exitbar() {
     const t = tabs.get(active), bar = $('#exitbar');
@@ -448,6 +451,7 @@
     c.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
       <div class="top"><div class="head">${glyph(t)}<h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div><div class="title"></div></div>
       <pre></pre>
+      <div class="agents" hidden><div class="ah"><b>AGENTS</b><span class="sum"></span><span class="ss"></span></div><div class="rows"></div></div>
       <div class="stats"><div><label>CPU</label><b class="cpu">0%</b></div><div><label>MEM</label><b class="mem">0</b></div><div><label>PROC</label><b class="procs">0</b></div><div><label>UP</label><b class="up">0:00</b></div><div class="tk" hidden><label>TOK</label><b class="tok"></b></div>
         <svg viewBox="0 0 59 20" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
       <div class="keys">
@@ -458,6 +462,8 @@
         <button class="key danger" data-act="close"><i class="g">${cp(0xEA76)}</i>CLOSE</button>
       </div>`;
     c.onclick = e => {
+      const wt = e.target.closest('.ag[data-wt]')?.dataset.wt;
+      if (wt) return openLaunch({ dir: wt });
       const a = e.target.closest('[data-act]')?.dataset.act;
       if (!a || a === 'open') return select(t.id);
       if (a === 'restart') { restart(t); select(t.id); }
@@ -475,31 +481,33 @@
     return out.join('\n');
   }
   // READY first (oldest first), then LIVE, then the rest in tab order, EXIT last
-  const rank = t => t.attn && !t.live ? 0 : t.live ? 1 : t.status === 'exited' ? 3 : 2;
+  const rank = t => wants(t) ? 0 : t.live ? 1 : t.status === 'exited' ? 3 : 2;
   function navOrder() {
     return [...order].sort((a, b) => {
       const x = tabs.get(a), y = tabs.get(b), d = rank(x) - rank(y);
       return d || (rank(x) === 0 ? x.readyAt - y.readyAt : order.indexOf(a) - order.indexOf(b));
     });
   }
-  function oldestReady() { return navOrder().map(id => tabs.get(id)).find(t => t.attn && !t.live); }
+  function oldestReady() { return navOrder().map(id => tabs.get(id)).find(t => wants(t)); }
   function nav() {
     if (active !== 'nav') return;
     const n = now(), box = $('#cards'), want = navOrder();
     if (want.some((id, i) => box.children[i] !== tabs.get(id).card)) box.replaceChildren(...want.map(id => tabs.get(id).card));
     order.forEach((id, i) => {
       const t = tabs.get(id), c = t.card; if (!c) return;
-      c.classList.toggle('live', t.live); c.classList.toggle('attn', t.attn && !t.live);
+      c.classList.toggle('live', t.live); c.classList.toggle('attn', wants(t));
       c.querySelector('.legend').textContent = `${String(i + 1).padStart(2, '0')} · ${t.shell.Short}`;
       const r = c.querySelector('.legend-r');
       c.querySelector('.title').textContent = t.title && t.title !== 'Claude Code' ? t.title : '';
       c.querySelector('h2').textContent = leaf(where(t));
       c.querySelector('.path bdi').textContent = parentOf(where(t));
-      const [txt, cls] = t.armUntil > n ? ['CLOSE?', 'bad'] : t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] :
+      const [txt, cls] = t.armUntil > n ? ['CLOSE?', 'bad'] : t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] : t.waiting ? ['NEEDS YOU', 'live'] :
         t.live ? ['LIVE ' + dur(n - t.liveSince), 'live'] : t.attn ? ['READY', 'live'] : [t.lastOut ? 'QUIET ' + ago(n - t.lastOut) : 'QUIET', ''];
       r.textContent = txt; r.className = 'legend-r ' + cls;
-      c.querySelector('.br').textContent = t.branch || '';
+      const br = c.querySelector('.br');
+      br.textContent = t.branch || ''; br.classList.toggle('wt', !!t.wt); br.title = t.wt ? 'worktree of ' + t.wt : '';
       const pre = c.querySelector('pre');
+      agentRows(t, c, pre);
       const lines = Math.max(2, Math.floor((pre.clientHeight - 16) / 15.5));
       pre.textContent = tail(t, lines);
       if (t.title) pre.title = t.title;
@@ -519,9 +527,92 @@
   }
   setInterval(nav, 500);
 
+  // ------------------------------------------------------------------ agents
+  // A Claude tab's subagents as Claude Code records them: a tree by parent agent, each with its
+  // git worktree, latest tool call and tokens. Running ones first, then finished ones.
+  const QUIET_MS = 180000; // a running agent that has written nothing this long reads QUIET
+  const STATUS = { busy: 'BUSY', idle: 'IDLE', shell: 'BG SHELL', waiting: 'NEEDS YOU' };
+  const ccOf = t => cfg.agents && t.stats?.cc || null;
+  const shortModel = m => (m || '').replace(/^claude-/, '').replace(/-\d[\d.-]*$/, '').toUpperCase();
+  function agentState(t, a, wall) {
+    if (a.done) return 'done';
+    if (t.status !== 'running') return 'gone';
+    return wall - a.last > QUIET_MS ? 'quiet' : 'run';
+  }
+  function agentCounts(t) {
+    const c = ccOf(t), w = Date.now(); let run = 0;
+    if (c) for (const a of c.list) if (agentState(t, a, w) === 'run') run++;
+    return { run, n: c?.n || 0 };
+  }
+  // parents before their children; a branch with anything unfinished in it goes first, otherwise
+  // siblings keep the host's order (running oldest first, then finished latest first)
+  function agentTree(list) {
+    const ids = new Set(list.map(a => a.id)), kids = new Map(), out = [], open = new Map();
+    for (const a of list) { const p = a.parent && ids.has(a.parent) ? a.parent : ''; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(a); }
+    const isOpen = a => { if (!open.has(a.id)) { open.set(a.id, false); open.set(a.id, !a.done || (kids.get(a.id) || []).some(isOpen)); } return open.get(a.id); };
+    for (const k of kids.values()) k.sort((x, y) => isOpen(y) - isOpen(x));
+    const walk = (p, d) => { for (const a of kids.get(p) || []) { out.push([a, d]); walk(a.id, d + 1); } };
+    walk('', 0);
+    return out;
+  }
+  const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+  const setTitle = (el, v) => { if (el.title !== v) el.title = v; };
+  function agentRows(t, c, pre) {
+    const box = c.querySelector('.agents'), cc = ccOf(t), list = cc?.list || [];
+    box.hidden = !list.length;
+    if (!list.length) return;
+    const wall = Date.now(), rows = box.querySelector('.rows'), els = t.agEls ||= new Map();
+    let run = 0, quiet = 0, open = 0;
+    for (const a of list) { const s = agentState(t, a, wall); if (s === 'run') run++; else if (s === 'quiet') quiet++; if (s !== 'done') open++; }
+    const done = cc.n - open;
+    setText(box.querySelector('.sum'), [run && run + ' RUNNING', quiet && quiet + ' QUIET', done && done + ' DONE'].filter(Boolean).join(' · '));
+    setText(box.querySelector('.ss'), t.status === 'running' && cc.st ? [cc.name, STATUS[cc.st] || cc.st.toUpperCase()].filter(Boolean).join(' · ') : '');
+    // the agents take up to about half of the preview's space; the rest stays terminal output
+    const fit = Math.max(1, Math.floor((pre.clientHeight + rows.clientHeight) * 0.5 / 17));
+    const tree = agentTree(list), shown = tree.length > fit ? tree.slice(0, fit - 1) : tree;
+    const hidden = cc.n - shown.length;
+    const want = shown.map(([a, d]) => {
+      let r = els.get(a.id);
+      if (!r) {
+        r = document.createElement('div');
+        r.innerHTML = '<i class="dot"></i><span class="ds"></span><span class="ty"></span><span class="wb"></span><span class="tl"></span><span class="tk"></span><span class="tm"></span>';
+        els.set(a.id, r);
+      }
+      const s = agentState(t, a, wall), f = r.children;
+      const cls = 'ag ' + s + (d ? ' kid' : '');
+      if (r.className !== cls) r.className = cls;
+      r.style.setProperty('--d', d);
+      setText(f[1], a.desc || a.type || a.id);
+      setText(f[2], [a.type, shortModel(a.model)].filter(Boolean).join(' · '));
+      setText(f[3], a.wb || (a.wt ? leaf(a.wt) : ''));
+      setText(f[4], s === 'run' ? a.tool || '' : s === 'done' ? 'DONE' : s === 'quiet' ? 'QUIET ' + ago(wall - a.last) : 'STOPPED');
+      setText(f[5], a.tok ? tokText(a.tok) : '');
+      setText(f[6], s === 'done' || s === 'gone' ? ago(wall - a.last) : dur(wall - a.start));
+      if (a.wt) r.dataset.wt = a.wt; else delete r.dataset.wt;
+      setTitle(r, [a.desc, [a.type, a.model].filter(Boolean).join(' · '), a.wt && 'worktree ' + a.wt + (a.wb ? ' (' + a.wb + ')' : ''), a.tool, a.wt && 'click: open a tab here'].filter(Boolean).join('\n'));
+      return r;
+    });
+    if (hidden > 0) {
+      const m = t.agMore ||= Object.assign(document.createElement('div'), { className: 'ag more' });
+      setText(m, '+' + hidden + ' MORE'); want.push(m);
+    }
+    if (want.length !== rows.children.length || want.some((r, i) => rows.children[i] !== r)) rows.replaceChildren(...want);
+    if (els.size > 96) { const keep = new Set(list.map(a => a.id)); for (const id of els.keys()) if (!keep.has(id)) els.delete(id); }
+  }
+
   function stats(d) {
     // s.here: the macOS host reads each shell's folder itself (zsh/bash there don't send OSC 7)
-    for (const [id, s] of Object.entries(d.tabs || {})) { const t = tabs.get(id); if (t) { t.stats = s; if (s.branch !== undefined) t.branch = s.branch || ''; if (s.here) setHere(t, s.here); } }
+    for (const [id, s] of Object.entries(d.tabs || {})) { const t = tabs.get(id); if (t) { t.stats = s; if (s.branch !== undefined) t.branch = s.branch || ''; if (s.here) setHere(t, s.here); t.wt = s.wt || null; } }
+    // running subagents roll up to the tab chip and the NAV readout
+    let agRun = 0, agAny = false;
+    for (const t of tabs.values()) {
+      const k = agentCounts(t), el = t.tabEl?.querySelector('.ag'); agRun += k.run; agAny ||= k.n > 0;
+      if (el) { setText(el, k.run ? String(k.run) : ''); setTitle(el, k.run ? k.run + (k.run > 1 ? ' agents' : ' agent') + ' running' : ''); }
+      // Claude Code says the session waits on the user: flag it until that changes, even once seen
+      const w = t.status === 'running' && ccOf(t)?.st === 'waiting';
+      if (w !== !!t.waiting) { t.waiting = w; if (w) { t.readyAt = now(); if (!visible(t)) post('attention'); } paint(t); }
+    }
+    $('#ro-ag').hidden = !agAny; $('#r-ag').textContent = agRun;
     $('#r-tabs').textContent = tabs.size;
     $('#r-live').textContent = [...tabs.values()].filter(t => t.live).length;
     $('#r-cpu').textContent = pct(d.cpu); $('#m-cpu').style.width = (d.cpu * 100).toFixed(1) + '%';
@@ -860,6 +951,7 @@
     $('#s-webgl').classList.toggle('on', webgl); $('#s-webgl').textContent = webgl ? 'ON' : 'OFF';
     $('#s-usage').classList.toggle('on', cfg.usage); $('#s-usage').textContent = cfg.usage ? 'ON' : 'OFF';
     $('#s-tokens').classList.toggle('on', cfg.tokens); $('#s-tokens').textContent = cfg.tokens ? 'ON' : 'OFF';
+    $('#s-agents').classList.toggle('on', cfg.agents); $('#s-agents').textContent = cfg.agents ? 'ON' : 'OFF';
     seg('#s-scroll', cfg.scrollback);
   }
   function renderFonts() {
@@ -911,6 +1003,7 @@
     else if (b.id === 's-webgl') webgl = !webgl;
     else if (b.id === 's-usage') { cfg.usage = !cfg.usage; renderUsage(); }
     else if (b.id === 's-tokens') cfg.tokens = !cfg.tokens;
+    else if (b.id === 's-agents') cfg.agents = !cfg.agents;
     else if (b.id === 's-face') { $('#s-fonts').hidden = !$('#s-fonts').hidden; return renderFonts(); }
     else if (b.dataset.f !== undefined) { cfg.font = b.dataset.f || null; $('#s-fonts').hidden = true; document.fonts.load(`${fontSize}px ${fontChain()}`).catch(() => { }).finally(() => { applyLook(); renderSettings(); }); save(); return; }
     else if (b.dataset.p !== undefined && b.classList.contains('prof')) { openProf = openProf === b.dataset.p ? null : b.dataset.p; renderUI(); return renderProfiles(); }

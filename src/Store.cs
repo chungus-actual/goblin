@@ -38,6 +38,7 @@ namespace Goblin
         public string UiAccent { get; set; }
         public bool Usage { get; set; } = true;        // plan usage readout (~/.claude.json)
         public bool TokenCounts { get; set; } = true;  // per-tab Claude token counts (transcripts)
+        public bool Agents { get; set; } = true;       // per-tab Claude status and subagent tree (session files)
         public Dictionary<string, Profile> Profiles { get; set; } = new Dictionary<string, Profile>();
         public List<Preset> Presets { get; set; } = new List<Preset>();
         public Dictionary<string, Dictionary<string, string>> Schemes { get; set; } = new Dictionary<string, Dictionary<string, string>>();
@@ -179,8 +180,11 @@ namespace Goblin
             return names;
         }
 
-        public static string GitBranch(string dir)
+        // the branch (or short commit) checked out at dir; worktree is the main checkout's folder
+        // when dir is inside a linked worktree (its .git is a file naming <main>/.git/worktrees/<n>)
+        public static string GitBranch(string dir, out string worktree)
         {
+            worktree = null;
             try
             {
                 for (var d = new DirectoryInfo(dir); d != null; d = d.Parent)
@@ -190,6 +194,9 @@ namespace Goblin
                     {
                         string t = File.ReadAllText(git).Trim();
                         if (t.StartsWith("gitdir:")) git = t.Substring(7).Trim(); else return null;
+                        if (!Path.IsPathRooted(git)) git = Path.GetFullPath(Path.Combine(d.FullName, git));
+                        var mt = System.Text.RegularExpressions.Regex.Match(git, @"^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+[\\/]?$");
+                        if (mt.Success) worktree = mt.Groups[1].Value.Replace('/', '\\');
                     }
                     else if (!Directory.Exists(git)) continue;
                     string head = File.ReadAllText(Path.Combine(git, "HEAD")).Trim();
