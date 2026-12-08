@@ -26,6 +26,7 @@ namespace Goblin
         public long Inflight;  // chars posted to the page and not yet written by xterm
         public readonly StringBuilder Ring = new StringBuilder(); // recent output, replayed if the page is rebuilt
         public int? ExitCode;
+        public Tokens Tokens;  // Claude Code token counts for this run, if one runs in the tab
         public int Order => int.TryParse(Id.Substring(1), out var n) ? n : 0;
     }
 
@@ -289,6 +290,7 @@ namespace Goblin
             if (m.TryGetValue("blink", out var bl) && bl is bool b1) state.CursorBlink = b1;
             if (m.TryGetValue("webgl", out var gl) && gl is bool b2) state.WebGL = b2;
             if (m.TryGetValue("usage", out var us) && us is bool b3) state.Usage = b3;
+            if (m.TryGetValue("tokens", out var tk) && tk is bool b4) state.TokenCounts = b4;
             state.Scrollback = (int)D("scrollback", 0, 200000, state.Scrollback);
             if (m.TryGetValue("scheme", out var sc)) state.Scheme = Name(sc) ?? "DECK";
             if (m.ContainsKey("accent")) state.Accent = Hex(m["accent"]);
@@ -324,7 +326,7 @@ namespace Goblin
                 look = new
                 {
                     opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
-                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
+                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, tokens = state.TokenCounts, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
                     profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
                 },
                 lastShell = state.LastShell,
@@ -432,7 +434,7 @@ namespace Goblin
                         Flush(); tab.ExitCode = code; Send(new { type = "exit", id, code });
                         tab.Gen = null; var p = tab.Pty; tab.Pty = null; p?.Dispose();
                     })));
-                tab.Pty = pty; tab.LastCpu = 0; tab.LastCpuAt = DateTime.UtcNow;
+                tab.Pty = pty; tab.Tokens = new Tokens(pty.Started); tab.LastCpu = 0; tab.LastCpuAt = DateTime.UtcNow;
                 tab.Branch = Places.GitBranch(cwd); tab.BranchAt = DateTime.UtcNow;
                 state.LastShell = shell.Id; state.Touch(cwd); state.Save();
                 Send(new { type = "started", id, pid = pty.Pid, cwd, branch = tab.Branch, cmd = Shells.CommandLine(shell, cwd, extra) });
@@ -519,9 +521,11 @@ namespace Goblin
                     if (t.LastCpu > 0 && dt > 0) cpu = Math.Min(1, (c - t.LastCpu) / dt);
                     t.LastCpu = c; t.LastCpuAt = now;
                 }
-                long mem = Native.JobPids(t.Pty.Job).Sum(pid => Native.PrivateBytes(pid));
+                var pids = Native.JobPids(t.Pty.Job);
+                long mem = pids.Sum(pid => Native.PrivateBytes(pid));
+                if (state.TokenCounts) t.Tokens?.Poll(pids);
                 if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Here ?? t.Cwd); t.BranchAt = now; }
-                per[t.Id] = new { cpu, mem, procs, branch = t.Branch, up = (long)(now - t.Pty.Started).TotalMilliseconds };
+                per[t.Id] = new { cpu, mem, procs, branch = t.Branch, up = (long)(now - t.Pty.Started).TotalMilliseconds, tok = state.TokenCounts ? t.Tokens?.Snapshot() : null };
             }
             long app = Native.PrivateBytes(SelfPid);
             try { foreach (var p in core.Environment.GetProcessInfos()) app += Native.PrivateBytes(p.ProcessId); } catch { }

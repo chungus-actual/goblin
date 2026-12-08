@@ -11,6 +11,7 @@ A frameless terminal for Windows. Tabs live in the title bar, and a NAV tab watc
 - Native shells over ConPTY: PowerShell 7, Windows PowerShell, cmd, every WSL distro, Git Bash and Claude Code, detected at start
 - xterm.js with WebGL, Nerd Font glyphs and clickable links
 - NAV overview: a live preview card per tab with CPU, memory, process count and output activity; tabs that went quiet while you were away are marked READY
+- Claude Code token counts per tab (input, output, cache, context), read from Claude Code's own session files, so they work with any provider: a plan, an API key, Bedrock or Vertex
 - Launcher with recent folders, path completion and one-click reopen of closed tabs
 - Each tab follows the folder its prompt is in (OSC 7 / OSC 9;9) and shows its git branch
 - Settings drawer: window opacity with a clear, blur or Mica backdrop, font, cursor, a color scheme and accent per shell, renderer and scrollback

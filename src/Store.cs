@@ -34,7 +34,8 @@ namespace Goblin
         public string Accent { get; set; }
         public string Ui { get; set; } = "DECK";
         public string UiAccent { get; set; }
-        public bool Usage { get; set; } = true;
+        public bool Usage { get; set; } = true;        // plan usage readout (~/.claude.json)
+        public bool TokenCounts { get; set; } = true;  // per-tab Claude token counts (transcripts)
         public Dictionary<string, Profile> Profiles { get; set; } = new Dictionary<string, Profile>();
         public Dictionary<string, Dictionary<string, string>> Schemes { get; set; } = new Dictionary<string, Dictionary<string, string>>();
 

@@ -169,7 +169,8 @@ body.at-nav #view { background: var(--bg-a); }
 .card .title { font: 400 11px/1.2 'JBM'; letter-spacing: 0; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card pre { font: 400 11.5px/1.35 var(--mono); letter-spacing: 0; color: var(--ink-2); overflow: hidden; min-height: 0; background: var(--bg); padding: 8px 10px; border: 1px solid var(--stroke); display: flex; flex-direction: column; justify-content: flex-end; white-space: pre; }
 .card.live pre { color: var(--ink); }
-.card .stats { display: grid; grid-template-columns: repeat(4, auto) 1fr; gap: 18px; align-items: end; }
+.card .stats { display: flex; gap: 18px; align-items: flex-end; }
+.card .stats svg { flex: 1 1 0; min-width: 0; }
 .card .stats div { display: grid; gap: 4px; }
 .card .stats label { font: 700 9px/1 'Barlow'; letter-spacing: .2em; color: var(--ink-3); }
 .card .stats b { font: 400 13px/1 'JBM'; letter-spacing: 0; color: var(--ink); }

@@ -32,7 +32,7 @@
   for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
   const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
   // appearance, as saved by the host (state.json); the settings drawer edits it live
-  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, profiles: {} };
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, profiles: {} };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
   const schemeName = id => { const p = cfg.profiles[id]?.scheme; return SCHEMES[p] ? p : SCHEMES[cfg.scheme] ? cfg.scheme : 'DECK'; };
@@ -72,6 +72,10 @@
   const parentOf = p => { const s = p.replace(/[\\/]+$/, ''); const i = s.lastIndexOf('\\'); return i > 0 ? s.slice(0, i) : ''; };
   const mb = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + '<small>GB</small>' : Math.round(b / (1 << 20)) + '<small>MB</small>';
   const mbText = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : Math.round(b / (1 << 20)) + ' MB';
+  const tokSum = k => k.inp + k.outp + k.cw + k.cr;
+  const tok = n => n >= 1e9 ? (n / 1e9).toFixed(1) + '<small>B</small>' : n >= 1e6 ? (n / 1e6).toFixed(1) + '<small>M</small>' : n >= 1e3 ? Math.round(n / 1e3) + '<small>K</small>' : String(n);
+  const tokText = n => tok(n).replace(/<\/?small>/g, '');
+  const tokDetail = k => `IN ${tokText(k.inp)}   OUT ${tokText(k.outp)}   CACHE WRITE ${tokText(k.cw)}   CACHE READ ${tokText(k.cr)}   CONTEXT ${tokText(k.ctx)}   ${k.msgs} RESPONSES`;
   const pct = v => v < .1 ? (v * 100).toFixed(1) + '%' : Math.round(v * 100) + '%';
   const dur = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
   const ago = ms => { const s = ms / 1000; return s < 60 ? Math.floor(s) + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'; };
@@ -379,7 +383,7 @@
     $('#f-path').textContent = where(t);
     $('#f-branch').textContent = t.branch || '';
     const s = t.stats;
-    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : ''].filter(Boolean).join('   ');
+    $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : '', s?.tok ? tokText(tokSum(s.tok)) + ' TOK' : ''].filter(Boolean).join('   ');
   }
   function exitbar() {
     const t = tabs.get(active), bar = $('#exitbar');
@@ -417,7 +421,7 @@
     c.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
       <div class="top"><div class="head"><i class="g">${iconOf(t.shell)}</i><h2>${esc(t.label)}</h2><span class="path"><bdi>${esc(parentOf(t.cwd))}</bdi></span><span class="br"></span></div><div class="title"></div></div>
       <pre></pre>
-      <div class="stats"><div><label>CPU</label><b class="cpu">0%</b></div><div><label>MEM</label><b class="mem">0</b></div><div><label>PROC</label><b class="procs">0</b></div><div><label>UP</label><b class="up">0:00</b></div>
+      <div class="stats"><div><label>CPU</label><b class="cpu">0%</b></div><div><label>MEM</label><b class="mem">0</b></div><div><label>PROC</label><b class="procs">0</b></div><div><label>UP</label><b class="up">0:00</b></div><div class="tk" hidden><label>TOK</label><b class="tok"></b></div>
         <svg viewBox="0 0 59 20" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
       <div class="keys">
         <button class="key" data-act="open"><i class="g">${cp(0xEA85)}</i>OPEN</button>
@@ -478,6 +482,8 @@
         c.querySelector('.mem').innerHTML = mb(s.mem);
         c.querySelector('.procs').textContent = s.procs;
         c.querySelector('.up').textContent = t.status === 'running' ? dur(s.up) : '';
+        const k = c.querySelector('.tk'); k.hidden = !s.tok;
+        if (s.tok) { c.querySelector('.tok').innerHTML = tok(tokSum(s.tok)); k.title = tokDetail(s.tok); }
       }
       const max = Math.max(2048, ...t.perSec), pts = t.perSec.map((v, x) => `${x},${(20 - v / max * 18).toFixed(1)}`);
       c.querySelector('.line').setAttribute('d', 'M' + pts.join('L'));
@@ -494,6 +500,9 @@
     $('#r-ram').innerHTML = (d.memUsed / (1 << 30)).toFixed(1) + `<small>/ ${Math.round(d.memTotal / (1 << 30))} GB</small>`;
     $('#m-ram').style.width = (d.memUsed / d.memTotal * 100).toFixed(1) + '%';
     $('#r-app').innerHTML = mb(d.app);
+    const toks = [...tabs.values()].map(t => t.stats?.tok).filter(Boolean);
+    $('#ro-tok').hidden = !toks.length;
+    if (toks.length) $('#r-tok').innerHTML = tok(toks.reduce((a, k) => a + tokSum(k), 0));
     const dt = new Date(); $('#r-clock').textContent = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
     foot();
   }
@@ -721,6 +730,7 @@
     seg('#s-cursor', cfg.cursor); $('#s-blink').classList.toggle('on', cfg.blink);
     $('#s-webgl').classList.toggle('on', webgl); $('#s-webgl').textContent = webgl ? 'ON' : 'OFF';
     $('#s-usage').classList.toggle('on', cfg.usage); $('#s-usage').textContent = cfg.usage ? 'ON' : 'OFF';
+    $('#s-tokens').classList.toggle('on', cfg.tokens); $('#s-tokens').textContent = cfg.tokens ? 'ON' : 'OFF';
     seg('#s-scroll', cfg.scrollback);
   }
   function renderFonts() {
@@ -771,6 +781,7 @@
     else if (b.id === 's-blink') cfg.blink = !cfg.blink;
     else if (b.id === 's-webgl') webgl = !webgl;
     else if (b.id === 's-usage') { cfg.usage = !cfg.usage; renderUsage(); }
+    else if (b.id === 's-tokens') cfg.tokens = !cfg.tokens;
     else if (b.id === 's-face') { $('#s-fonts').hidden = !$('#s-fonts').hidden; return renderFonts(); }
     else if (b.dataset.f !== undefined) { cfg.font = b.dataset.f || null; $('#s-fonts').hidden = true; document.fonts.load(`${fontSize}px ${fontChain()}`).catch(() => { }).finally(() => { applyLook(); renderSettings(); }); save(); return; }
     else if (b.dataset.p !== undefined && b.classList.contains('prof')) { openProf = openProf === b.dataset.p ? null : b.dataset.p; renderUI(); return renderProfiles(); }
