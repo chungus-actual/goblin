@@ -39,6 +39,22 @@
   const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, agents: true, rail: false, railOpen: true, profiles: {}, presets: [] };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
+  // a plate's legends cut its frame's top line (a gap in the ::before mask) rather than sitting on
+  // a background block: under glass a block stacks on the surface and shows as a darker box.
+  // The right gap is measured from the right edge, as the legend is placed, so it holds when
+  // the plate resizes; a hidden legend measures 0 and closes its gap.
+  function cutFrame(p) {
+    if (!p?.classList.contains('plate')) return;
+    const w = p.clientWidth;
+    for (const [sel, a, b] of [['legend', '--g1a', '--g1b'], ['legend-r', '--g2a', '--g2b']]) {
+      const l = [...p.children].find(c => c.classList.contains(sel)), lw = l?.offsetWidth || 0;
+      if (!lw) { p.style.removeProperty(a); p.style.removeProperty(b); continue; }
+      if (sel === 'legend') { p.style.setProperty(a, l.offsetLeft + 'px'); p.style.setProperty(b, l.offsetLeft + lw + 'px'); }
+      else { const r = w - l.offsetLeft - lw; p.style.setProperty(a, `calc(100% - ${r + lw}px)`); p.style.setProperty(b, `calc(100% - ${r}px)`); }
+    }
+  }
+  const legendRO = new ResizeObserver(es => { for (const e of es) cutFrame(e.target.parentElement); });
+  const watchLegends = el => el.querySelectorAll('.legend, .legend-r').forEach(l => legendRO.observe(l));
   // a look id is a shell id, or 'p:<id>' for a tab launched from a NAV profile: the profile's own
   // scheme/accent first, then its shell's, then the default
   const presetBy = id => typeof id === 'string' && id.startsWith('p:') ? cfg.presets.find(p => p.id === id.slice(2)) : null;
@@ -476,6 +492,7 @@
       if (a === 'folder') post('explorer', { path: where(t) });
       if (a === 'close') { closeTab(t.id); nav(); }
     };
+    watchLegends(c);
     return c;
   }
   function tail(t, n) {
@@ -628,6 +645,7 @@
       select(t.id);
     };
     e.onauxclick = ev => { if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); } };
+    watchLegends(e);
     return e;
   }
   R.querySelector('.rh').onclick = e => {
@@ -1226,6 +1244,7 @@
 
   // ------------------------------------------------------------------ boot
   async function boot() {
+    watchLegends(document);
     try { await Promise.all(['400 14px JBM', '700 14px JBM', '14px Sym', '600 12px Barlow', '700 12px Barlow'].map(f => document.fonts.load(f))); } catch { }
     select('nav');
     if (restoring) {
