@@ -1,10 +1,12 @@
 # Goblin
 
-A frameless terminal for Windows and macOS. Tabs live in the title bar, and a NAV tab watches all of them at once: what each one is printing, whether it's busy, and which one finished while you were somewhere else.
+A frameless terminal for Windows and macOS. Tabs live in the title bar or a rail beside the terminal, and NAV watches all of them at once: what each one is printing, whether it's busy, and which one finished while you were somewhere else.
 
-![NAV overview with three tabs: a finished git log in PowerShell, a finished site build in WSL and a live dev server in cmd](docs/screenshots/nav.png)
+![NAV overview with four tabs: a Claude Code session with its subagents, worktrees and background shells, a finished site build in Git Bash, a live dev server in cmd opened from a profile, and a git log in PowerShell](docs/screenshots/nav.png)
 
-![A PowerShell tab with the settings drawer open](docs/screenshots/settings.png)
+![NAV as a rail beside a Claude Code tab: a card per tab, the session's agent tree on its card, and Remote Control in the footer](docs/screenshots/rail.png)
+
+![A PowerShell tab with the settings drawer open, NAV set to the rail](docs/screenshots/settings.png)
 
 ## Features
 
@@ -13,7 +15,7 @@ A frameless terminal for Windows and macOS. Tabs live in the title bar, and a NA
   - macOS (a PTY per tab): your login shell, zsh, bash, fish, Nushell, PowerShell 7 and Claude Code, each started as a login shell so PATH comes from your profile
 - xterm.js with WebGL, Nerd Font glyphs and clickable links
 - NAV overview: a live preview card per tab with CPU, memory, process count and output activity; tabs that went quiet while you were away are marked READY
-- NAV as a left rail instead (Settings > Interface > NAV): a card per tab beside the terminal with its state, folder, activity and running agents, folding to a column of tiles
+- NAV as a left rail instead (Settings > Interface > NAV): a full-height column of cards beside the terminal, one per tab, with its state, folder, activity and running agents, folding to a column of tiles; the rail replaces the title-bar tabs, and hovering a card shows its close button
 - Claude Code token counts per tab (input, output, cache, context), read from Claude Code's own session files, so they work with any provider: a plan, an API key, Bedrock or Vertex
 - Claude Code agents per tab: the session's status and a tree of its subagents (what each was asked, its model, the git worktree it works in, its latest tool call and tokens), read from the same session files; running agents are counted on the tab, and clicking an agent's row opens a tab in its worktree; its background shells and monitors sit in the same tree with their latest output line; the footer shows whether the session has Remote Control on, and opens it
 - Launcher with recent folders, path completion and one-click reopen of closed tabs
