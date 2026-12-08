@@ -24,18 +24,28 @@
   </div>
 </header>
 
+<aside id="rail" hidden>
+  <div class="rh">
+    <button class="rb" data-r="nav" title="NAV (Ctrl+`)"><i class="g">&#xEACD;</i></button>
+    <span class="rs"></span>
+    <button class="rb" data-r="new" title="New tab (Ctrl+Shift+T)"><i class="g">&#xEA60;</i></button>
+    <button class="rb" data-r="fold"><i class="g">&#xEAB5;</i></button>
+  </div>
+  <div id="rail-list"></div>
+</aside>
+
 <main id="view">
   <section id="nav">
     <div id="readouts">
-      <div class="ro"><label>TABS</label><b id="r-tabs">0</b></div>
+      <div class="ro lo"><label>TABS</label><b id="r-tabs">0</b></div>
       <div class="ro"><label>LIVE</label><b id="r-live" class="phos">0</b></div>
       <div class="ro"><label>CPU</label><b id="r-cpu">0%</b><i class="meter"><s id="m-cpu"></s></i></div>
       <div class="ro"><label>RAM</label><b id="r-ram">0</b><i class="meter"><s id="m-ram"></s></i></div>
-      <div class="ro"><label>GOBLIN</label><b id="r-app">0</b></div>
+      <div class="ro lo"><label>GOBLIN</label><b id="r-app">0</b></div>
       <div class="ro cc" id="ro-cc" hidden></div>
       <div class="ro" id="ro-ag" hidden><label>AGENTS</label><b id="r-ag" class="phos">0</b></div>
       <div class="ro" id="ro-tok" hidden><label>TOKENS</label><b id="r-tok">0</b></div>
-      <div class="ro"><label>TIME</label><b id="r-clock">00:00</b></div>
+      <div class="ro lo"><label>TIME</label><b id="r-clock">00:00</b></div>
       <div class="acts">
         <button class="key" data-act="new"><i class="g">&#xEA60;</i>NEW</button>
         <button class="key" data-act="sweep"><i class="g">&#xEA81;</i>CLEAR EXITED</button>
@@ -45,7 +55,7 @@
   </section>
   <section id="terms"></section>
   <div id="exitbar" hidden><b id="exit-code"></b><button class="key" data-act="restart"><i class="g">&#xEAD2;</i>RESTART</button><button class="key" data-act="close"><i class="g">&#xEA76;</i>CLOSE</button></div>
-  <footer id="foot"><span id="f-path"></span><span id="f-branch"></span><span class="sp"></span><span id="f-stats"></span></footer>
+  <footer id="foot"><span id="f-path"></span><span id="f-branch"></span><span class="sp"></span><button id="f-rc" hidden><i></i>RC</button><span id="f-stats"></span></footer>
 </main>
 
 <div id="launch" hidden>
@@ -90,6 +100,7 @@
   <div class="grp">
     <h3>INTERFACE</h3>
     <div id="s-ui"></div>
+    <div class="row"><label>NAV</label><div class="seg" id="s-nav"><button class="key" data-v="tab">TAB</button><button class="key" data-v="rail">RAIL</button></div></div>
     <div class="row"><label>CLAUDE USAGE</label><button class="key tog" id="s-usage">ON</button></div>
     <div class="row"><label>TOKENS</label><button class="key tog" id="s-tokens">ON</button></div>
     <div class="row"><label>AGENTS</label><button class="key tog" id="s-agents">ON</button></div>

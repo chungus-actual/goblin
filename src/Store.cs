@@ -39,6 +39,8 @@ namespace Goblin
         public bool Usage { get; set; } = true;        // plan usage readout (~/.claude.json)
         public bool TokenCounts { get; set; } = true;  // per-tab Claude token counts (transcripts)
         public bool Agents { get; set; } = true;       // per-tab Claude status and subagent tree (session files)
+        public bool Rail { get; set; }                 // NAV as a left rail instead of a tab
+        public bool RailOpen { get; set; } = true;     // the rail unfolded (else a column of icons)
         public Dictionary<string, Profile> Profiles { get; set; } = new Dictionary<string, Profile>();
         public List<Preset> Presets { get; set; } = new List<Preset>();
         public Dictionary<string, Dictionary<string, string>> Schemes { get; set; } = new Dictionary<string, Dictionary<string, string>>();

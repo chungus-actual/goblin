@@ -293,6 +293,8 @@ namespace Goblin
             if (m.TryGetValue("usage", out var us) && us is bool b3) state.Usage = b3;
             if (m.TryGetValue("tokens", out var tk) && tk is bool b4) state.TokenCounts = b4;
             if (m.TryGetValue("agents", out var ag) && ag is bool b5) state.Agents = b5;
+            if (m.TryGetValue("rail", out var rl) && rl is bool b6) state.Rail = b6;
+            if (m.TryGetValue("railOpen", out var ro) && ro is bool b7) state.RailOpen = b7;
             state.Scrollback = (int)D("scrollback", 0, 200000, state.Scrollback);
             if (m.TryGetValue("scheme", out var sc)) state.Scheme = Name(sc) ?? "DECK";
             if (m.ContainsKey("accent")) state.Accent = Hex(m["accent"]);
@@ -338,7 +340,7 @@ namespace Goblin
                 look = new
                 {
                     opacity = state.Opacity, backdrop = state.Backdrop, cursor = state.Cursor, blink = state.CursorBlink, scrollback = state.Scrollback,
-                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, tokens = state.TokenCounts, agents = state.Agents, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
+                    scheme = state.Scheme, accent = state.Accent, ui = state.Ui ?? "DECK", uiAccent = state.UiAccent, usage = state.Usage, tokens = state.TokenCounts, agents = state.Agents, rail = state.Rail, railOpen = state.RailOpen, schemes = state.Schemes ?? new Dictionary<string, Dictionary<string, string>>(),
                     profiles = (state.Profiles ?? new Dictionary<string, Profile>()).ToDictionary(kv => kv.Key, kv => new { scheme = kv.Value?.Scheme, accent = kv.Value?.Accent }),
                     presets = (state.Presets ?? new List<Preset>()).Select(p => new { id = p.Id, name = p.Name, emoji = p.Emoji, shell = p.Shell, dir = p.Dir, args = p.Args, scheme = p.Scheme, accent = p.Accent }).ToList(),
                 },
@@ -539,7 +541,7 @@ namespace Goblin
                 bool tk = state.TokenCounts, ag = state.Agents;
                 if (tk || ag) t.Claude?.Poll(pids, ag);
                 if ((now - t.BranchAt).TotalSeconds > 10) { t.Branch = Places.GitBranch(t.Here ?? t.Cwd, out t.Worktree); t.BranchAt = now; }
-                per[t.Id] = new { cpu, mem, procs, branch = t.Branch, wt = t.Worktree, up = (long)(now - t.Pty.Started).TotalMilliseconds, tok = tk ? t.Claude?.Tokens() : null, cc = ag ? t.Claude?.Agents() : null };
+                per[t.Id] = new { cpu, mem, procs, branch = t.Branch, wt = t.Worktree, up = (long)(now - t.Pty.Started).TotalMilliseconds, tok = tk ? t.Claude?.Tokens() : null, cc = ag ? t.Claude?.Agents() : null, rc = tk || ag ? t.Claude?.Remote() : null };
             }
             long app = Native.PrivateBytes(SelfPid);
             try { foreach (var p in core.Environment.GetProcessInfos()) app += Native.PrivateBytes(p.ProcessId); } catch { }

@@ -36,7 +36,7 @@
   for (const [n, [bg, fg, cur, sel, cs]] of Object.entries(RAW)) addScheme(n, bg, fg, cur, sel, cs.split(' '));
   const ACCENTS = ['#63f7a6', '#f2c879', '#ff9e5e', '#ff6b81', '#c59cff', '#7aa8ff', '#5fe0d0', '#e2e9e4'];
   // appearance, as saved by the host (state.json); the settings drawer edits it live
-  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, agents: true, profiles: {}, presets: [] };
+  const cfg = { opacity: 1, backdrop: 'clear', font: null, cursor: 'bar', blink: true, scrollback: 10000, scheme: 'DECK', accent: null, ui: 'DECK', uiAccent: null, usage: true, tokens: true, agents: true, rail: false, railOpen: true, profiles: {}, presets: [] };
   const fontChain = () => cfg.font ? `'${cfg.font.replace(/'/g, '')}', ${BASE_FONT}` : BASE_FONT;
   const glass = () => cfg.opacity < 0.995;
   // a look id is a shell id, or 'p:<id>' for a tab launched from a NAV profile: the profile's own
@@ -115,7 +115,7 @@
           for (const [n, th] of Object.entries(d.look.schemes || {})) if (th?.background && th?.foreground) addScheme(n, th.background, th.foreground, th.cursor || th.foreground, th.selectionBackground, KEYS16.map(k => th[k] || SCHEMES.DECK[k]));
           const { schemes, ...rest } = d.look; Object.assign(cfg, rest, { profiles: d.look.profiles || {} });
         }
-        applyLook();
+        applyLook(); setRail();
         L.shell = shells.some(s => s.Id === d.lastShell) ? d.lastShell : shells[0]?.Id;
         if (d.tabs?.length) { restoring = new Map(d.tabs.map(x => [x.id, x])); restoreActive = d.active; }
         setMax(d.max); boot(); break;
@@ -307,6 +307,7 @@
     b.classList.toggle('arm', t.armUntil > now());
     if (active === t.id) { foot(); exitbar(); }
     if (active === 'nav') nav();
+    rail();
     summary();
   }
 
@@ -354,7 +355,7 @@
   function removeTab(id) {
     const t = tabs.get(id); if (!t) return;
     const i = order.indexOf(id);
-    t.term?.dispose(); t.el.remove(); t.tabEl?.remove(); t.card?.remove();
+    t.term?.dispose(); t.el.remove(); t.tabEl?.remove(); t.card?.remove(); t.railEl?.remove();
     tabs.delete(id); order = order.filter(x => x !== id);
     if (lastTab === id) lastTab = null;
     relabel();
@@ -411,7 +412,9 @@
     const t = tabs.get(active); if (!t) return;
     $('#f-path').textContent = where(t);
     $('#f-branch').textContent = t.branch || '';
-    const s = t.stats, k = agentCounts(t);
+    const s = t.stats, k = agentCounts(t), rc = t.status === 'running' ? s?.rc : null, rcb = $('#f-rc');
+    rcb.hidden = !rc; rcb.classList.toggle('on', !!rc?.on);
+    setTitle(rcb, rc?.on ? 'Remote Control on' + (rc.url ? '\n' + rc.url + '\nclick: open it' : '') : 'Remote Control off (/rc)');
     $('#f-branch').classList.toggle('wt', !!t.wt); $('#f-branch').title = t.wt ? 'worktree of ' + t.wt : '';
     $('#f-stats').textContent = [t.shell.Label, t.pid ? 'PID ' + t.pid : '', s ? pct(s.cpu) : '', s ? mbText(s.mem) : '', s ? s.procs + ' PROC' : '', s?.tok ? tokText(tokSum(s.tok)) + ' TOK' : '', k.n ? `${k.run}/${k.n} AGENTS` : ''].filter(Boolean).join('   ');
   }
@@ -420,6 +423,7 @@
     bar.hidden = !t || t.status !== 'exited';
     if (!bar.hidden) { $('#exit-code').textContent = 'EXIT ' + t.code; bar.classList.toggle('bad', t.code !== 0); }
   }
+  $('#f-rc').onclick = () => { const u = tabs.get(active)?.stats?.rc; if (u?.on && u.url) post('open', { url: u.url }); };
   $('#exitbar').onclick = e => {
     const a = e.target.closest('[data-act]')?.dataset.act, t = tabs.get(active);
     if (a === 'restart') restart(t); if (a === 'close') closeTab(active, true);
@@ -489,6 +493,9 @@
     });
   }
   function oldestReady() { return navOrder().map(id => tabs.get(id)).find(t => wants(t)); }
+  // a tab's state word and its colour class, shared by NAV cards and the rail
+  const stateOf = (t, n) => t.armUntil > n ? ['CLOSE?', 'bad'] : t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] : t.waiting ? ['NEEDS YOU', 'live'] :
+    t.live ? ['LIVE ' + dur(n - t.liveSince), 'live'] : t.attn ? ['READY', 'live'] : [t.lastOut ? 'QUIET ' + ago(n - t.lastOut) : 'QUIET', ''];
   function nav() {
     if (active !== 'nav') return;
     const n = now(), box = $('#cards'), want = navOrder();
@@ -501,8 +508,7 @@
       c.querySelector('.title').textContent = t.title && t.title !== 'Claude Code' ? t.title : '';
       c.querySelector('h2').textContent = leaf(where(t));
       c.querySelector('.path bdi').textContent = parentOf(where(t));
-      const [txt, cls] = t.armUntil > n ? ['CLOSE?', 'bad'] : t.status === 'exited' ? ['EXIT ' + t.code, t.code ? 'bad' : 'dead'] : t.status === 'starting' ? ['START', ''] : t.waiting ? ['NEEDS YOU', 'live'] :
-        t.live ? ['LIVE ' + dur(n - t.liveSince), 'live'] : t.attn ? ['READY', 'live'] : [t.lastOut ? 'QUIET ' + ago(n - t.lastOut) : 'QUIET', ''];
+      const [txt, cls] = stateOf(t, n);
       r.textContent = txt; r.className = 'legend-r ' + cls;
       const br = c.querySelector('.br');
       br.textContent = t.branch || ''; br.classList.toggle('wt', !!t.wt); br.title = t.wt ? 'worktree of ' + t.wt : '';
@@ -525,7 +531,117 @@
       c.querySelector('.area').setAttribute('d', 'M0,20L' + pts.join('L') + 'L59,20Z');
     });
   }
-  setInterval(nav, 500);
+  setInterval(() => { nav(); rail(); }, 500);
+
+  // ------------------------------------------------------------------ rail
+  // NAV as a left rail beside the terminal (settings > INTERFACE > NAV): a small card per tab with
+  // its state, folder, activity and running agents; folded, a column of tab tiles. Cards give up
+  // detail until they all fit the rail's height: it never scrolls.
+  const R = $('#rail'), RL = $('#rail-list');
+  let railFrame = 0;
+  function setRail() {
+    document.body.classList.toggle('rail', cfg.rail);
+    document.body.classList.toggle('fold', cfg.rail && !cfg.railOpen);
+    R.hidden = !cfg.rail;
+    $('[data-r="fold"] .g').textContent = cp(cfg.railOpen ? 0xEAB5 : 0xEAB6);
+    $('[data-r="fold"]').title = (cfg.railOpen ? 'Fold' : 'Unfold') + ' the rail (Ctrl+Shift+B)';
+    chrome(); railNow();
+  }
+  function rail() { if (cfg.rail && !railFrame) railFrame = requestAnimationFrame(railNow); }
+  // how much each card shows, most first: [agent rows, level]
+  const PLANS = [[5, ''], [2, ''], [0, ''], [0, 'tight'], [0, 'tiny']];
+  function railNow() {
+    cancelAnimationFrame(railFrame); railFrame = 0;
+    if (!cfg.rail) return;
+    for (const t of tabs.values()) if (!t.railEl) t.railEl = makeRailEl(t);
+    // insert / move only what changed, so cards already shown don't replay their entrance
+    order.forEach((id, i) => { const e = tabs.get(id).railEl; if (RL.children[i] !== e) RL.insertBefore(e, RL.children[i] || null); });
+    while (RL.children.length > order.length) RL.lastElementChild.remove();
+    $('[data-r="nav"]').classList.toggle('on', active === 'nav');
+    const live = [...tabs.values()].filter(t => t.live).length, run = [...tabs.values()].reduce((a, t) => a + agentCounts(t).run, 0);
+    setText($('#rail .rs'), [live && live + ' LIVE', run && run + (run > 1 ? ' AGENTS' : ' AGENT')].filter(Boolean).join(' · '));
+    const n = now(), wall = Date.now();
+    order.forEach((id, i) => paintRail(tabs.get(id), i, n));
+    if (!cfg.railOpen) { RL.classList.remove('tight', 'tiny'); return; }
+    for (const [maxAg, lvl] of PLANS) {
+      RL.classList.toggle('tight', lvl === 'tight'); RL.classList.toggle('tiny', lvl === 'tiny');
+      for (const id of order) railAgents(tabs.get(id), lvl ? 0 : maxAg, wall);
+      if (RL.scrollHeight <= RL.clientHeight + 1) break;
+    }
+  }
+  function paintRail(t, i, n) {
+    const e = t.railEl, [txt, cls] = stateOf(t, n), k = agentCounts(t);
+    e.classList.toggle('on', active === t.id); e.classList.toggle('live', t.live); e.classList.toggle('attn', wants(t)); e.classList.toggle('dead', t.status === 'exited');
+    setText(e.querySelector('.ac'), k.run ? String(k.run) : '');
+    setTitle(e, t.label + '\n' + where(t) + (t.branch ? '\n' + t.branch + (t.wt ? ' (worktree of ' + t.wt + ')' : '') : '') + (k.n ? `\n${k.run}/${k.n} agents running` : ''));
+    if (!cfg.railOpen) return;
+    setText(e.querySelector('.legend'), `${String(i + 1).padStart(2, '0')} · ${t.shell.Short}`);
+    const lr = e.querySelector('.legend-r'); setText(lr, txt); if (lr.className !== 'legend-r ' + cls) lr.className = 'legend-r ' + cls;
+    setText(e.querySelector('.nm'), t.label);
+    setText(e.querySelector('.wh'), leaf(where(t)));
+    const br = e.querySelector('.br'); setText(br, t.branch || ''); br.classList.toggle('wt', !!t.wt);
+    const ti = t.shell.Kind === 'cc' && t.title && t.title !== 'Claude Code' && t.title !== t.label ? t.title : '';
+    setText(e.querySelector('.ti'), ti);
+    const s = t.stats;
+    setText(e.querySelector('.nums'), t.status === 'exited' ? '' : s ? `${pct(s.cpu)}  ${mbText(s.mem)}` : '');
+    const max = Math.max(2048, ...t.perSec), pts = t.perSec.map((v, x) => `${x},${(16 - v / max * 14).toFixed(1)}`);
+    e.querySelector('.line').setAttribute('d', 'M' + pts.join('L'));
+    e.querySelector('.area').setAttribute('d', 'M0,16L' + pts.join('L') + 'L59,16Z');
+  }
+  // a card's running agents, parents before children, at most `max` rows
+  function railAgents(t, max, wall) {
+    const list = (ccOf(t)?.list || []).filter(a => agentState(t, a, wall) !== 'done');
+    const tree = agentTree(list), box = t.railEl.querySelector('.ra'), els = t.railAg ||= new Map();
+    const shown = tree.slice(0, max).map(([a, d]) => {
+      let r = els.get(a.id);
+      if (!r) { r = document.createElement('div'); r.innerHTML = '<i class="dot"></i><span class="ds"></span><span class="tm"></span>'; els.set(a.id, r); }
+      const s = agentState(t, a, wall), cl = 'ag ' + s + (d ? ' kid' : '');
+      if (r.className !== cl) r.className = cl;
+      r.style.setProperty('--d', d);
+      setText(r.children[1], a.desc || a.type || a.id);
+      setText(r.children[2], s === 'quiet' ? 'QUIET' : dur(wall - a.start));
+      if (a.wt) r.dataset.wt = a.wt; else delete r.dataset.wt;
+      setTitle(r, [a.desc, [a.type, a.model].filter(Boolean).join(' · '), a.wt && 'worktree ' + a.wt, a.tool, a.wt && 'click: open a tab here'].filter(Boolean).join('\n'));
+      return r;
+    });
+    const more = tree.length - shown.length, m = t.railMore ||= Object.assign(document.createElement('div'), { className: 'more' });
+    if (more > 0 && max > 0) { setText(m, '+' + more); shown.push(m); }
+    if (shown.length !== box.children.length || shown.some((r, i) => box.children[i] !== r)) box.replaceChildren(...shown);
+    if (els.size > 64) { const keep = new Set(list.map(a => a.id)); for (const x of els.keys()) if (!keep.has(x)) els.delete(x); }
+  }
+  function makeRailEl(t) {
+    const e = document.createElement('div');
+    e.className = 're plate in'; tint(e, lookId(t));
+    e.innerHTML = `<span class="legend"></span><span class="legend-r"></span>
+      <div class="r1">${glyph(t, 'ic')}<b class="nm"></b><b class="ac"></b><i class="st"></i></div>
+      <div class="r2"><span class="wh"></span><span class="br"></span></div>
+      <div class="ti"></div>
+      <div class="sp"><svg viewBox="0 0 59 16" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg><span class="nums"></span></div>
+      <div class="ra"></div>`;
+    e.addEventListener('animationend', ev => { if (ev.animationName === 'rail-in') e.classList.remove('in'); });
+    e.onclick = ev => {
+      const wt = ev.target.closest('.ag[data-wt]')?.dataset.wt;
+      if (wt) return openLaunch({ dir: wt });
+      select(t.id);
+    };
+    e.onauxclick = ev => { if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); } };
+    return e;
+  }
+  R.querySelector('.rh').onclick = e => {
+    const r = e.target.closest('[data-r]')?.dataset.r;
+    if (r === 'nav') select('nav'); else if (r === 'fold') foldRail(); else if (r === 'new') openLaunch();
+  };
+  // the rail's width animates; meanwhile terminals refit like a window drag (throttled) and the
+  // shells get one resize at the end instead of one per frame
+  let foldTimer = 0;
+  function foldRail() {
+    if (!cfg.rail) return false;
+    cfg.railOpen = !cfg.railOpen;
+    sizing = true; clearTimeout(foldTimer);
+    foldTimer = setTimeout(() => { sizing = false; fitNow(); for (const x of tabs.values()) if (x.sizeDue) sizeNow(x); }, 280);
+    setRail(); RL.classList.remove('swap'); void RL.offsetWidth; RL.classList.add('swap');
+    save(); return true;
+  }
 
   // ------------------------------------------------------------------ agents
   // A Claude tab's subagents as Claude Code records them: a tree by parent agent, each with its
@@ -874,7 +990,7 @@
     if (o.lineHeight !== lineHeight) o.lineHeight = lineHeight;
     // the GL atlas is built for one background mode: remake it when transparency flips
     if (flip && t.gl) { detachGL(t); attachGL(t); }
-    tint(t.tabEl, lookId(t)); if (t.card) tint(t.card, lookId(t));
+    tint(t.tabEl, lookId(t)); if (t.card) tint(t.card, lookId(t)); if (t.railEl) tint(t.railEl, lookId(t));
   }
   function applyLook() {
     root.setProperty('--alpha', cfg.opacity);
@@ -895,6 +1011,7 @@
       const chip = t ? t.tabEl : $('#nav-tab'), bar = $('#bar').getBoundingClientRect();
       let { left, right } = chip.getBoundingClientRect();
       if (t) { const r = $('#tab-list').getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right); }
+      if (!t && cfg.rail) right = left;
       root.setProperty('--hx', (left - bar.left) + 'px'); root.setProperty('--hw', Math.max(0, right - left) + 'px');
       paintUI();
     });
@@ -951,6 +1068,7 @@
     $('#s-webgl').classList.toggle('on', webgl); $('#s-webgl').textContent = webgl ? 'ON' : 'OFF';
     $('#s-usage').classList.toggle('on', cfg.usage); $('#s-usage').textContent = cfg.usage ? 'ON' : 'OFF';
     $('#s-tokens').classList.toggle('on', cfg.tokens); $('#s-tokens').textContent = cfg.tokens ? 'ON' : 'OFF';
+    seg('#s-nav', cfg.rail ? 'rail' : 'tab');
     $('#s-agents').classList.toggle('on', cfg.agents); $('#s-agents').textContent = cfg.agents ? 'ON' : 'OFF';
     seg('#s-scroll', cfg.scrollback);
   }
@@ -998,6 +1116,7 @@
     const g = b.parentElement;
     if (g.id === 's-backdrop') { cfg.backdrop = b.dataset.v; if (!glass()) cfg.opacity = .85; }
     else if (g.id === 's-cursor') cfg.cursor = b.dataset.v;
+    else if (g.id === 's-nav') { cfg.rail = b.dataset.v === 'rail'; setRail(); }
     else if (g.id === 's-scroll') cfg.scrollback = +b.dataset.v;
     else if (b.id === 's-blink') cfg.blink = !cfg.blink;
     else if (b.id === 's-webgl') webgl = !webgl;
@@ -1040,6 +1159,7 @@
     if (!e.shiftKey && k === ',') { S.hidden ? openSettings() : closeSettings(); return true; }
     if (sh && k === 'd') { dup(tabs.get(active)); return true; }
     if (sh && k === 'w') { if (!tabs.has(active)) return !MAC; closeTab(active); return true; } // ⌘W on NAV: the window's own
+    if (sh && k === 'b') return foldRail(); // only in rail mode, else the key goes to the shell
     if (MAC && e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight')) { cycle(e.code === 'BracketLeft' ? -1 : 1); return true; }
     if (!e.shiftKey && e.code === 'Digit9') { if (order.length) select(order[order.length - 1]); return true; }
     if (!e.shiftKey && /^Digit[1-8]$/.test(e.code)) { const id = order[+e.code.slice(5) - 1]; if (id) select(id); return true; }

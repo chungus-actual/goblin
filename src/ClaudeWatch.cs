@@ -183,11 +183,36 @@ namespace Goblin
             offsets[file] = off;
         }
 
+        // Remote Control (/rc): Claude Code logs a system "bridge_status" line ("/remote-control is
+        // active", with the session's claude.ai URL) when it connects. It is the process's state, so
+        // it carries over /clear. Only an explicit disconnect seen in the transcript turns it off.
+        bool rcOn; string rcUrl;
+        public object Remote() { lock (gate) return session == null ? null : new { on = rcOn, url = rcUrl }; }
+
+        bool SystemLine(Dictionary<string, object> d)
+        {
+            if (Str(d, "type") != "system") return false;
+            string sub = Str(d, "subtype"), content = Str(d, "content") ?? "";
+            if (sub == "bridge_status")
+                lock (gate)
+                {
+                    rcOn = content.IndexOf("is active", StringComparison.OrdinalIgnoreCase) >= 0;
+                    rcUrl = rcOn ? Str(d, "url") : null;
+                }
+            else if (sub == "local_command" && d.TryGetValue("commandRun", out var cr) && cr is Dictionary<string, object> run && Str(run, "command") == "remote-control"
+                     && content.IndexOf("disconnect", StringComparison.OrdinalIgnoreCase) >= 0)
+                lock (gate) { rcOn = false; rcUrl = null; }
+            return true;
+        }
+
         void Line(string line, Agent agent)
         {
-            if (line.IndexOf("\"assistant\"", StringComparison.Ordinal) < 0) return;
+            bool rc = agent == null && (line.IndexOf("\"bridge_status\"", StringComparison.Ordinal) >= 0 || line.IndexOf("\"remote-control\"", StringComparison.Ordinal) >= 0);
+            if (!rc && line.IndexOf("\"assistant\"", StringComparison.Ordinal) < 0) return;
             Dictionary<string, object> d;
             try { d = json.Deserialize<Dictionary<string, object>>(line); } catch { return; }
+            if (rc && d.TryGetValue("timestamp", out var rts) && rts is string rtss &&
+                DateTime.TryParse(rtss, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var rwhen) && rwhen >= since && SystemLine(d)) return;
             if (!(d.TryGetValue("type", out var ty) && ty as string == "assistant")) return;
             if (!(d.TryGetValue("message", out var mo) && mo is Dictionary<string, object> m)) return;
             if (d.TryGetValue("timestamp", out var ts) && ts is string tss &&
