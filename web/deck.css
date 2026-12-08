@@ -75,6 +75,11 @@ input { font: 400 14px/1 'JBM', monospace; color: var(--ink); background: none; 
 .tab:hover .x { visibility: visible; }
 .tab:hover .st { visibility: hidden; }
 .tab .x:hover { color: var(--ink); background: var(--plate-2); }
+/* armed for close (a busy tab takes a second press): the X itself turns red, hovered or not */
+.tab.arm .x, .tab.arm .x:hover { visibility: visible; color: var(--bg); background: var(--red); animation: arm-in .18s ease-out; }
+.tab.arm .st { visibility: hidden; }
+.tab.arm .nm { color: var(--red); }
+@keyframes arm-in { from { transform: scale(.6); opacity: 0; } }
 .tab.nav { padding-left: 10px; }
 .tab.nav .g { font-size: 15px; }
 .tab .count { font: 700 11px/1 'JBM'; color: var(--phos); letter-spacing: 0; }
