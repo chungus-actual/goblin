@@ -1,3 +1,5 @@
 bin/
 obj/
 *.user
+mac/.build/
+mac/build/

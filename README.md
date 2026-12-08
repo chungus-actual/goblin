@@ -1,6 +1,6 @@
 # Goblin
 
-A frameless terminal for Windows. Tabs live in the title bar, and a NAV tab watches all of them at once: what each one is printing, whether it's busy, and which one finished while you were somewhere else.
+A frameless terminal for Windows and macOS. Tabs live in the title bar, and a NAV tab watches all of them at once: what each one is printing, whether it's busy, and which one finished while you were somewhere else.
 
 ![NAV overview with three tabs: a finished git log in PowerShell, a finished site build in WSL and a live dev server in cmd](docs/screenshots/nav.png)
 
@@ -38,6 +38,26 @@ This builds to `bin\`, copies Goblin to `%LOCALAPPDATA%\Programs\Goblin` and add
 |---|---|
 | `-ContextMenu` | adds "Goblin here" to folder right-click menus |
 | `-Dotnet <path>` | a `dotnet.exe` that isn't on PATH |
+
+## macOS
+
+The same page runs in a native macOS host (`mac/`: Swift, AppKit, WKWebView, a PTY per tab). Needs macOS 14 or later and the Xcode command line tools to build.
+
+```bash
+git clone https://github.com/chungus-actual/goblin
+cd goblin
+mac/install.sh
+```
+
+This builds `mac/build/Goblin.app`, copies it to `~/Applications` (`--system` for `/Applications`) and links `goblin` into `~/.local/bin`. `mac/build.sh` only builds; `GOBLIN_UNIVERSAL=1` makes an arm64 + x86_64 app.
+
+What differs from Windows:
+
+- Shells: Claude Code, your login shell, zsh, bash, fish, Nushell and PowerShell 7 when installed. Every tab starts as a login shell, so PATH comes from your profile.
+- Keys use ⌘ instead of Ctrl (Shift optional): ⌘T launcher, ⌘D duplicate, ⌘W close, ⌘1..9 tabs, ⌘, settings, ⌘= / ⌘- / ⌘0 font size, ⌘C / ⌘V copy and paste, ⌘K clear, ⌘-click opens a link. Ctrl+Tab and Ctrl+` work as on Windows; Option is Meta.
+- The window keeps the system's own close / minimize / zoom buttons. Folders open as a tab when dropped on the Dock icon, opened with `open -a Goblin <folder>`, or from Finder's Services menu (New Goblin Tab Here).
+- Each tab's folder is read from its shell, so it follows `cd` without OSC 7. BACKDROP is clear, blur or vibrant.
+- Settings are in `~/Library/Application Support/Goblin/state.json`, same keys as on Windows.
 
 ## Use
 

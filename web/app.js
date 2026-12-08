@@ -2,13 +2,17 @@
   'use strict';
   const wv = window.chrome.webview;
   const post = (type, d = {}) => wv.postMessage({ type, ...d });
+  // the macOS host (mac/) sets this in its bridge shim: POSIX paths, ⌘ as the app's modifier, native window buttons
+  const MAC = window.goblinPlatform === 'mac', SEP = MAC ? '/' : '\\';
+  // the key that holds Goblin's shortcuts: Ctrl on Windows (with Shift where the shell wants Ctrl), ⌘ on macOS
+  const mod = e => MAC ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && !e.altKey && !e.metaKey;
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const cp = n => String.fromCodePoint(n);
-  const ICON = { cc: cp(0xF06C4), pwsh: cp(0xEBC7), ps: cp(0xF0A0A), cmd: cp(0xEBC4), wsl: cp(0xEBC6), ubuntu: cp(0xEBC9), bash: cp(0xEBCA) };
+  const ICON = { cc: cp(0xF06C4), pwsh: cp(0xEBC7), ps: cp(0xF0A0A), cmd: cp(0xEBC4), wsl: cp(0xEBC6), ubuntu: cp(0xEBC9), bash: cp(0xEBCA), zsh: cp(0xEBCA), fish: cp(0xF023A) };
   const iconOf = s => s.Kind === 'wsl' && /ubuntu/i.test(s.Label) ? ICON.ubuntu : ICON[s.Kind] || cp(0xEA85);
   // bundled symbols are Nerd Fonts v3; installed Hack NF / any NF v2 covers the legacy codepoints (U+F500-FD46)
-  const BASE_FONT = "'JBM', 'Sym', 'Hack NF', 'Hack Nerd Font', 'Symbols Nerd Font', Consolas, monospace";
+  const BASE_FONT = "'JBM', 'Sym', 'Hack NF', 'Hack Nerd Font', 'Symbols Nerd Font', Consolas, Menlo, monospace";
   // background, foreground, cursor, selection, then the 16 ANSI colours
   const KEYS16 = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
   const RAW = {
@@ -76,7 +80,7 @@
   const now = () => performance.now();
   const visible = t => active === t.id && document.hasFocus();
   const leaf = p => { const s = p.replace(/[\\/]+$/, ''); if (s.toLowerCase() === home.toLowerCase()) return '~'; const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i >= 0 && i < s.length - 1 ? s.slice(i + 1) : s; };
-  const parentOf = p => { const s = p.replace(/[\\/]+$/, ''); const i = s.lastIndexOf('\\'); return i > 0 ? s.slice(0, i) : ''; };
+  const parentOf = p => { const s = p.replace(/[\\/]+$/, ''); const i = s.lastIndexOf(SEP); return i > 0 ? s.slice(0, i) : MAC && i === 0 && s.length > 1 ? '/' : ''; };
   const mb = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + '<small>GB</small>' : Math.round(b / (1 << 20)) + '<small>MB</small>';
   const mbText = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : Math.round(b / (1 << 20)) + ' MB';
   const tokSum = k => k.inp + k.outp + k.cw + k.cr;
@@ -123,9 +127,16 @@
       case 'fonts': fontList = d.list || []; renderFonts(); break;
       case 'error': toast(d.msg); if (t && t.status === 'starting') removeTab(t.id); break;
       case 'stats': stats(d); break;
-      case 'win': setMax(d.max); break;
+      case 'win': setMax(d.max); document.body.classList.toggle('fs', !!d.fs); break;
       case 'launch': if (booted) doLaunch(d); else pendingLaunch = d; break;
       case 'quit-request': quit(); break;
+      // macOS: clipboard text the host read for a paste, and menu commands
+      case 'paste': if (t && d.text && t.status === 'running') t.term.paste(d.text); break;
+      case 'cmd':
+        if (d.name === 'settings') S.hidden ? openSettings() : closeSettings();
+        else if (d.name === 'launch') openLaunch();
+        else if (d.name === 'nav') active === 'nav' ? jump() : select('nav');
+        break;
     }
   });
 
@@ -181,11 +192,12 @@
       fontFamily: fontChain(), fontSize, lineHeight, cursorBlink: cfg.blink, cursorStyle: cfg.cursor, cursorWidth: 2, scrollback: cfg.scrollback,
       allowProposedApi: true, theme: themeFor(t), allowTransparency: glass(), minimumContrastRatio: 1, drawBoldTextInBrightColors: false, customGlyphs: true,
       fontWeight: 400, fontWeightBold: 700, smoothScrollDuration: 0, rescaleOverlappingGlyphs: true,
+      macOptionIsMeta: MAC, macOptionClickForcesSelection: MAC,
     });
     t.term = term; t.fit = new FitAddon.FitAddon();
     term.loadAddon(t.fit);
     term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11';
-    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => { if (e.ctrlKey) post('open', { url: uri }); }));
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => { if (MAC ? e.metaKey : e.ctrlKey) post('open', { url: uri }); }));
     term.open(t.el);
     if (active === t.id) attachGL(t);
     t.fit.fit();
@@ -193,7 +205,8 @@
     term.parser.registerOscHandler(7, d => {
       const m = /^file:\/\/[^/]*(\/.*)$/.exec(d); if (!m) return false;
       let p = decodeURIComponent(m[1]);
-      if (/^\/[a-zA-Z]:/.test(p)) p = p.slice(1).replace(/\//g, '\\');
+      if (MAC) { if (!p.startsWith('/')) return true; }
+      else if (/^\/[a-zA-Z]:/.test(p)) p = p.slice(1).replace(/\//g, '\\');
       else if (/^\/mnt\/[a-z]\//.test(p)) p = p[5].toUpperCase() + ':\\' + p.slice(7).replace(/\//g, '\\');
       else return true;
       setHere(t, p); return true;
@@ -210,9 +223,12 @@
     term.attachCustomKeyEventHandler(e => {
       if (e.type !== 'keydown') return true;
       if (globalKey(e)) { e.preventDefault(); e.stopPropagation(); return false; }
-      const c = e.ctrlKey && !e.altKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (c && k === 'c' && (e.shiftKey || term.hasSelection())) { copy(t); e.preventDefault(); return false; }
+      // ⌘C on macOS never reaches the shell (Ctrl+C does), so it copies with or without a selection
+      const c = MAC ? mod(e) : e.ctrlKey && !e.altKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (c && k === 'c' && (MAC || e.shiftKey || term.hasSelection())) { copy(t); e.preventDefault(); return false; }
       if (c && k === 'v') { paste(t); e.preventDefault(); return false; }
+      if (MAC && c && k === 'k') { term.clear(); e.preventDefault(); return false; }
+      if (MAC && c && k === 'a') { term.selectAll(); e.preventDefault(); return false; }
       if (t.status === 'exited') { if (k === 'Enter') restart(t); e.preventDefault(); return false; }
       return true;
     });
@@ -262,8 +278,12 @@
     chrome();
   }
 
-  function copy(t) { const s = t.term.getSelection(); if (s) navigator.clipboard.writeText(s).catch(() => { }); t.term.clearSelection(); }
-  async function paste(t) { try { const s = await navigator.clipboard.readText(); if (s && t.status === 'running') t.term.paste(s); } catch { } }
+  // macOS: the host does the clipboard (WebKit asks the user before every page clipboard read)
+  function copy(t) { const s = t.term.getSelection(); if (s) MAC ? post('clip', { text: s }) : navigator.clipboard.writeText(s).catch(() => { }); t.term.clearSelection(); }
+  async function paste(t) {
+    if (MAC) { if (t.status === 'running') post('paste', { id: t.id }); return; }
+    try { const s = await navigator.clipboard.readText(); if (s && t.status === 'running') t.term.paste(s); } catch { }
+  }
 
   function makeTabEl(t) {
     const b = document.createElement('button');
@@ -500,7 +520,8 @@
   setInterval(nav, 500);
 
   function stats(d) {
-    for (const [id, s] of Object.entries(d.tabs || {})) { const t = tabs.get(id); if (t) { t.stats = s; if (s.branch !== undefined) t.branch = s.branch || ''; } }
+    // s.here: the macOS host reads each shell's folder itself (zsh/bash there don't send OSC 7)
+    for (const [id, s] of Object.entries(d.tabs || {})) { const t = tabs.get(id); if (t) { t.stats = s; if (s.branch !== undefined) t.branch = s.branch || ''; if (s.here) setHere(t, s.here); } }
     $('#r-tabs').textContent = tabs.size;
     $('#r-live').textContent = [...tabs.values()].filter(t => t.live).length;
     $('#r-cpu').textContent = pct(d.cpu); $('#m-cpu').style.width = (d.cpu * 100).toFixed(1) + '%';
@@ -580,8 +601,8 @@
   $('#launch').onmousedown = e => { if (e.target.id === 'launch' && tabs.size && !L.edit) closeLaunch(); };
   $('#go').onclick = () => L.edit ? saveProf() : launch();
 
-  const pathish = q => /^[a-zA-Z]:|^\\\\|^~|[\\/]/.test(q);
-  function expand(q) { q = q.replace(/\//g, '\\'); if (q.startsWith('~')) q = home + q.slice(1); return q; }
+  const pathish = q => MAC ? /^~|\//.test(q) : /^[a-zA-Z]:|^\\\\|^~|[\\/]/.test(q);
+  function expand(q) { if (!MAC) q = q.replace(/\//g, '\\'); if (q.startsWith('~')) q = home + q.slice(1); return q; }
   function onDir() { L.sel = 0; renderPlaces(); }
   function score(path, q) {
     const p = path.toLowerCase(), lf = leaf(path).toLowerCase();
@@ -605,9 +626,9 @@
     const raw = $('#dir').value.trim();
     let list = [];
     if (raw && pathish(raw) && !L.pristine) {
-      const q = expand(raw), cut = q.lastIndexOf('\\') + 1, parent = q.slice(0, cut), frag = q.slice(cut).toLowerCase();
+      const q = expand(raw), cut = q.lastIndexOf(SEP) + 1, parent = q.slice(0, cut), frag = q.slice(cut).toLowerCase();
       if (dirCache.path !== parent) { dirCache = { path: parent, ok: false, items: [] }; post('dirs', { path: parent }); }
-      if (!frag && dirCache.ok) list.push(/^[a-zA-Z]:\\$/.test(parent) ? parent : parent.replace(/\\$/, ''));
+      if (!frag && dirCache.ok) list.push(MAC ? (parent === '/' ? parent : parent.replace(/\/$/, '')) : /^[a-zA-Z]:\\$/.test(parent) ? parent : parent.replace(/\\$/, ''));
       list.push(...dirCache.items.filter(n => n.toLowerCase().startsWith(frag)).map(n => parent + n));
       list.push(...dirCache.items.filter(n => frag && !n.toLowerCase().startsWith(frag) && n.toLowerCase().includes(frag)).map(n => parent + n));
     } else {
@@ -745,7 +766,7 @@
       e.preventDefault(); if (!L.list.length) return;
       L.sel = (L.sel + (k === 'ArrowDown' ? 1 : -1) + L.list.length) % L.list.length; renderPlaces(); return;
     }
-    if (k === 'Tab' && e.target.id === 'dir' && L.list[L.sel]) { e.preventDefault(); L.pristine = false; $('#dir').value = L.list[L.sel].replace(/\\?$/, '\\'); onDir(); return; }
+    if (k === 'Tab' && e.target.id === 'dir' && L.list[L.sel]) { e.preventDefault(); L.pristine = false; $('#dir').value = MAC ? L.list[L.sel].replace(/\/?$/, '/') : L.list[L.sel].replace(/\\?$/, '\\'); onDir(); return; }
     if (k === 'Enter') { e.preventDefault(); L.edit ? saveProf() : launch(); return; }
     if (globalKey(e)) e.preventDefault();
   };
@@ -914,15 +935,19 @@
 
   // ------------------------------------------------------------------ keys + chrome
   function globalKey(e) {
-    const c = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    if (!c) return false;
-    if (e.shiftKey && k === 't') { openLaunch(); return true; }
-    if (!e.shiftKey && k === ',') { S.hidden ? openSettings() : closeSettings(); return true; }
-    if (e.shiftKey && k === 'd') { dup(tabs.get(active)); return true; }
-    if (e.shiftKey && k === 'w') { if (tabs.has(active)) closeTab(active); return true; }
-    if (k === 'Tab') { cycle(e.shiftKey ? -1 : 1); return true; }
+    const ctl = e.ctrlKey && !e.altKey && !e.metaKey, c = mod(e), k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // Ctrl+Tab and Ctrl+` on both: macOS keeps ⌘Tab and ⌘` for itself
+    if (ctl && k === 'Tab') { cycle(e.shiftKey ? -1 : 1); return true; }
     // Ctrl+` : to NAV; from NAV, to the oldest READY tab (else back to the last tab)
-    if (e.code === 'Backquote') { active === 'nav' ? jump() : select('nav'); return true; }
+    if (ctl && e.code === 'Backquote') { active === 'nav' ? jump() : select('nav'); return true; }
+    if (!c) return false;
+    // ⌘ isn't the shell's, so on macOS Shift is optional: ⌘T / ⌘D / ⌘W as in any Mac terminal
+    const sh = e.shiftKey || MAC;
+    if (sh && k === 't') { openLaunch(); return true; }
+    if (!e.shiftKey && k === ',') { S.hidden ? openSettings() : closeSettings(); return true; }
+    if (sh && k === 'd') { dup(tabs.get(active)); return true; }
+    if (sh && k === 'w') { if (!tabs.has(active)) return !MAC; closeTab(active); return true; } // ⌘W on NAV: the window's own
+    if (MAC && e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight')) { cycle(e.code === 'BracketLeft' ? -1 : 1); return true; }
     if (!e.shiftKey && e.code === 'Digit9') { if (order.length) select(order[order.length - 1]); return true; }
     if (!e.shiftKey && /^Digit[1-8]$/.test(e.code)) { const id = order[+e.code.slice(5) - 1]; if (id) select(id); return true; }
     if (!e.shiftKey && (k === '=' || k === '+')) { zoom(1); return true; }
@@ -933,7 +958,7 @@
   document.addEventListener('keydown', e => {
     if (e.target.closest?.('.xterm') || !$('#launch').hidden) return;
     if (globalKey(e)) { e.preventDefault(); return; }
-    if (active === 'nav' && !e.ctrlKey && !e.altKey) {
+    if (active === 'nav' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       if (/^[1-9]$/.test(e.key) && order[+e.key - 1]) select(order[+e.key - 1]);
       else if (e.key === 'n' || e.key === 'N') openLaunch();
       else if (e.key === 'Enter') jump();
@@ -986,5 +1011,6 @@
   // test hook (CDP): window.goblin.tabs / .active
   window.goblin = { tabs, get active() { return active; } };
   document.body.classList.add('at-nav');
+  if (MAC) { document.body.classList.add('mac'); $('#s-backdrop [data-v="mica"]').textContent = 'VIBRANT'; }
   post('ready');
 })();

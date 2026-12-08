@@ -214,7 +214,7 @@ body.at-nav #view { background: var(--bg-a); }
 #launch-keys .sp { flex: 1; }
 
 /* profiles: chips launch, the launcher's own controls build one */
-.emo { font-family: 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif; font-style: normal; font-weight: 400; letter-spacing: 0; line-height: 1; }
+.emo { font-family: 'Segoe UI Emoji', 'Segoe UI Symbol', 'Apple Color Emoji', sans-serif; font-style: normal; font-weight: 400; letter-spacing: 0; line-height: 1; }
 .tab .emo { font-size: 13px; }
 .card .head .emo { font-size: 16px; align-self: center; }
 #hist .key .emo { font-size: 13px; }
@@ -304,3 +304,10 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--phos); }
 #toast { position: fixed; right: 14px; bottom: 14px; max-width: 520px; padding: 10px 14px; background: var(--bg); border: 1px solid var(--red); color: var(--ink); font: 400 12px/1.4 'JBM'; letter-spacing: 0; z-index: 40; }
 
 @keyframes blip { 0% { opacity: 1; } 100% { opacity: .25; } }
+
+/* ---------------------------------------------------------------- macOS host */
+/* the system's own window buttons sit at the left of the title bar: the tabs start after them, and
+   Goblin's minimize / maximize / close keys stand down (close comes back to show an armed KILL n) */
+body.mac #tabs { padding-left: 84px; }
+body.mac.fs #tabs { padding-left: 6px; }
+body.mac #win [data-w="min"], body.mac #win [data-w="max"], body.mac #win [data-w="quit"]:not(.armed) { display: none; }
